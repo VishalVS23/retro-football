@@ -174,7 +174,7 @@ import {
 import { getRngOrFallback, saveGameInProgress, setDifficulty, setLeague, setNews, setSeason, whenSaveReady } from '../save/saveSession';
 import { addScore, flipScoring, logScoring, type ScoreInfo, type ScoringPlay } from '../story/scoring';
 import { LABEL, REC_KEYS, emptyRecords, type RecordEntry } from '../story/milestones';
-import { contractNews, emptyNews, loreNews, markRead, previewNews, pruneNews, weekNews, type NewsStore, type NewsTeam } from '../story/news';
+import { contractNews, contractReply, emptyNews, loreNews, markRead, previewNews, pruneNews, weekNews, type NewsStore, type NewsTeam } from '../story/news';
 import { adjustSpeedFor, levers, sanitizeDifficulty, withDifficulty, type DifficultyId } from '../sim/difficulty';
 import { finalPlaces, newSeason, recordResult, recordText, seasonSeed, standingRows, teamGame, type Season } from '../league/season';
 import { afterWeek, championOf, seasonDone, summarize, withPlayoffGames } from '../league/playoffs';
@@ -191,17 +191,27 @@ import { generateLeague, pickOpponent, teamRatings, type League } from '../leagu
 import { hexToNumber, kitColors } from '../league/colors';
 import { CONFERENCES, DIVISIONS } from '../league/teams';
 import { closeChooseTeam, openChooseTeam } from '../ui/chooseTeam';
-import { closeTeamScreen, openTeamScreen } from '../ui/teamScreen';
-import { canRelease, capFor, capHit, ensureContracts, fillRosters, money, releasePlayer, startContractYear } from '../finance/contracts';
+import { closeTeamScreen, openTeamScreen, refreshTeamScreen } from '../ui/teamScreen';
+import { closeContractSheet, openContractSheet, type SheetResult } from '../ui/contractSheet';
+import { canRelease, capFor, capHit, capSheet, yearsLeft, ensureContracts, fillRosters, money, releasePlayer, startContractYear } from '../finance/contracts';
 import { capView, contractView } from '../finance/capView';
-import { askingPrice, seasonForm, wouldStart, type Ask } from '../finance/agents';
+import { AGENCIES, agencyOf, askingPrice, mainPriority, PRIORITY_WORDS, ratedGames, respond, seasonForm, STYLE_WORDS, wouldStart, type Ask } from '../finance/agents';
+import { contractFromOffer, expectedRange, expectedRole, incentiveChance, MILESTONES, milestoneValue, ROLE_NAMES, termsWorth, type OfferContext, type SheetOffer, type Talk } from '../finance/negotiation';
+
+/** 6b: a finished season's numbers that contracts look at (form, records, stats, games). */
+interface LastSeason {
+  form: Map<number, number>;
+  winPct: number[];
+  totals: Record<number, unknown>;
+  games: Map<number, number>;
+}
 import { practiceRows, rosterRows } from '../league/rosterView';
 import { LEADER_CATS, gameLog, leaders, pastSeasons, playerTotals, ratingLeaders, statSummary, teamTotals } from '../league/leaders';
 import type { PlayerStatsInfo } from '../ui/teamScreen';
 import type { RecordCell, SeasonStatsData } from '../ui/seasonScreen';
 import { defenseLineup, kickingUnit, offenseLineup, type DefenseLineup, type KickingUnit, type OffenseLineup } from '../league/lineup';
 import { isPressureKick, kickerRules, pressureSweep, punterRules } from '../sim/kickRatings';
-import type { Player } from '../players/player';
+import { currentAbility, type Player } from '../players/player';
 import { contestedCatchRatio, contestMods, coverFor, matchupEdge, receiverCatchChance, receiverRunParams, safetyReadTime } from '../sim/coverRatings';
 import { arm, missLanding, missRadius, offTargetCatchFactor, qbReadChance } from '../sim/qbRatings';
 import { isFreshGame, sanitizeSavedGame, type SavedGame } from '../save/savedGame';
@@ -600,6 +610,7 @@ export class FieldScene extends Phaser.Scene {
       closeResumeGame();
       closeChooseTeam();
       closeTeamScreen();
+      closeContractSheet();
     });
 
     // Once the save has loaded: pick a team (first time), offer to continue an unfinished game, then autosave.
@@ -2512,6 +2523,7 @@ export class FieldScene extends Phaser.Scene {
     closeSimRecap();
     closeEndGame();
     closeTeamScreen();
+    closeContractSheet();
     closeResumeGame();
     this.kickMeter?.classList.remove('show');
     this.match = newGame();
@@ -2705,7 +2717,7 @@ export class FieldScene extends Phaser.Scene {
       ...(playerId !== undefined && { startPlayerId: playerId, startTab: 'stats' as const }),
       ...(startView && { startView }),
       finance: {
-        cap: () => capView(l, t.id, year),
+        cap: () => capView(l, t.id, year, mine),
         contract: (id) => contractView(l, t.id, id, year, mine, this.asker(year + 1)),
         onRelease: (id) => {
           if (!mine || !canRelease(l, t.id, id).ok) return;
@@ -2715,15 +2727,155 @@ export class FieldScene extends Phaser.Scene {
           this.applyTeams();
           this.openTeamOf(teamId, undefined, fromSeason, 'cap');
         },
+        ...(mine && { onNegotiate: (id: number) => this.openNegotiation(id, teamId) }),
       },
     });
+  }
+
+  /** 6b-2: this season's talks with a player (made with his opening ask the first time). */
+  private talkFor(p: Player, teamId: number): Talk {
+    const l = this.league!;
+    const year = this.season!.year;
+    l.talks ??= {};
+    const t = l.talks[p.id];
+    if (t && t.year === year) return t;
+    const fresh: Talk = { year, ask: this.asker(year + 1)(p, teamId), strikes: 0 };
+    l.talks[p.id] = fresh;
+    return fresh;
+  }
+
+  /** 6b-2: the role he expects with us and his chance of earning an incentive (from this season so far, else last season). */
+  private offerTerms(p: Player, teamId: number): OfferContext {
+    const l = this.league!;
+    const mates = l.teams[teamId].roster.map((id) => l.players[id]);
+    const starter = wouldStart(p, mates);
+    const best = !mates.some((q) => q.id !== p.id && q.position === p.position && currentAbility(q) > currentAbility(p));
+    const m = MILESTONES[p.position];
+    const boxes = this.leagueStats.boxes;
+    const games = ratedGames(boxes).get(p.id) ?? 0;
+    let projected: number | null = null;
+    if (games >= 4) projected = (milestoneValue(m, playerTotals(boxes)[p.id], games) * 17) / games;
+    else {
+      const past = pastSeasons(this.leagueStats, p.id).at(-1);
+      if (past) projected = milestoneValue(m, past.line, m.key === 'games' ? 17 : 0);
+    }
+    return { expected: expectedRole(p, starter, best), chance: incentiveChance(m, projected) };
+  }
+
+  /** 6b-2: his agent's answer to an offer; changes the talks (and signs him on an accept). */
+  private answerOffer(p: Player, teamId: number, offer: SheetOffer): SheetResult {
+    const l = this.league!;
+    const year = this.season!.year;
+    const talk = this.talkFor(p, teamId);
+    const terms = this.offerTerms(p, teamId);
+    const worth = termsWorth(p, offer, terms);
+    const r = respond(p, offer, talk, year + 1, worth);
+    const yrs = (n: number) => `${n} SEASON${n === 1 ? '' : 'S'}`;
+    let out: SheetResult;
+    if (r.kind === 'accept') {
+      p.extension = contractFromOffer(offer, year + 1, MILESTONES[p.position]);
+      p.promise = { role: offer.role, year: year + 1 };
+      talk.last = 'SIGNED';
+      out = { kind: 'accept', message: `SIGNED: ${yrs(offer.years)} / ${money(offer.perYear * offer.years)} (${ROLE_NAMES[offer.role]}). STARTS IN SEASON ${year + 1}.` };
+    } else if (r.kind === 'counter') {
+      talk.ask = r.ask;
+      const role = worth.ratio < 1 ? ' HE ALSO EXPECTS A BIGGER ROLE.' : '';
+      talk.last = `COUNTER: ${money(r.ask.perYear)} A SEASON`;
+      out = { kind: 'counter', ask: r.ask, message: `HIS AGENT COUNTERS: ${money(r.ask.perYear)} A SEASON FOR ${yrs(r.ask.years)}, ${Math.round(r.ask.guarantee * 100)}% GUARANTEED.${role}` };
+    } else if (r.kind === 'reject') {
+      talk.ask = r.ask;
+      talk.strikes = r.strikes;
+      talk.last = 'REJECTED';
+      out = { kind: 'reject', ask: r.ask, message: `REJECTED: NOT A SERIOUS OFFER. HIS ASK GOES UP (STRIKE ${r.strikes} OF 3).` };
+    } else {
+      talk.walked = true;
+      talk.last = 'BROKE OFF TALKS';
+      out = { kind: 'walk', message: 'HE HAS BROKEN OFF TALKS AND WILL TEST FREE AGENCY.' };
+    }
+    void setLeague(l);
+    return out;
+  }
+
+  /** 6b-2: the contract sheet for one of your players in his last season. */
+  private openNegotiation(playerId: number, teamId: number) {
+    const l = this.league!;
+    const s = this.season;
+    if (!s) return;
+    const year = s.year;
+    const p = l.players[playerId];
+    const talk = this.talkFor(p, teamId);
+    void setLeague(l);
+    const sheet = capSheet(l, teamId, year);
+    const instant = seasonDone(s);
+    const agency = AGENCIES[agencyOf(p)];
+    openContractSheet({
+      name: `${p.firstName} ${p.lastName}`,
+      pos: p.position,
+      age: p.age,
+      agent: agency.name,
+      agentStyle: STYLE_WORDS[agency.style],
+      priority: PRIORITY_WORDS[mainPriority(p)],
+      start: year + 1,
+      ask: talk.ask,
+      range: expectedRange(talk.ask),
+      expected: this.offerTerms(p, teamId).expected,
+      milestone: MILESTONES[p.position].label,
+      instant,
+      status: talk.pending ? 'OFFER SENT: WAITING FOR HIS ANSWER AFTER THIS WEEK.' : talk.walked ? 'HE HAS BROKEN OFF TALKS.' : (talk.last ?? null),
+      walked: !!talk.walked,
+      pending: !!talk.pending,
+      nextCap: sheet.nextCap,
+      nextCommitted: sheet.nextCommitted,
+      onSend: (offer) => {
+        if (sheet.nextCap - sheet.nextCommitted - offer.perYear < 0) return { kind: 'blocked', message: `NOT ENOUGH CAP ROOM IN SEASON ${year + 1}. RELEASE SOMEONE OR OFFER LESS.` };
+        if (instant) return this.answerOffer(p, teamId, offer);
+        talk.pending = offer;
+        talk.last = 'OFFER SENT';
+        void setLeague(l);
+        return { kind: 'pending', message: "OFFER SENT. HIS AGENT WILL ANSWER AFTER THIS WEEK'S GAMES (CHECK YOUR INBOX)." };
+      },
+      onClose: () => refreshTeamScreen(),
+    });
+  }
+
+  /** 6b-2: after a week, agents answer the offers you sent in the season (inbox messages). */
+  private answerPendingOffers(week: number) {
+    const l = this.league!;
+    const me = l.userTeamId;
+    const year = this.season!.year;
+    if (me === null || !l.talks) return;
+    let any = false;
+    for (const [key, talk] of Object.entries(l.talks)) {
+      const id = Number(key);
+      if (!talk.pending || talk.year !== year || !l.teams[me].roster.includes(id)) continue;
+      const offer = talk.pending;
+      delete talk.pending;
+      const p = l.players[id];
+      const r = this.answerOffer(p, me, offer);
+      const name = `${p.firstName[0]}. ${p.lastName}`.toUpperCase();
+      const title =
+        r.kind === 'accept' ? `${name} SIGNS: ${offer.years} YRS / ${money(offer.perYear * offer.years)}` : r.kind === 'counter' ? `${name} COUNTERS YOUR OFFER` : r.kind === 'reject' ? `${name} TURNS DOWN YOUR OFFER` : `${name} BREAKS OFF TALKS`;
+      const seasons = (n: number) => `${n} season${n === 1 ? '' : 's'}`;
+      const body =
+        r.kind === 'accept'
+          ? [`{p:${id}} accepted your offer: ${seasons(offer.years)}, ${money(offer.perYear * offer.years)} in all, starting next season.`]
+          : r.kind === 'counter'
+            ? [`{p:${id}}'s agent came back with a counter: ${money(r.ask.perYear)} a season for ${seasons(r.ask.years)}, ${Math.round(r.ask.guarantee * 100)}% guaranteed.`]
+            : r.kind === 'reject'
+              ? [`{p:${id}}'s agent called it not a serious offer. His asking price went up to ${money(r.ask.perYear)} a season (strike ${talk.strikes} of 3).`]
+              : [`{p:${id}} has broken off talks. He'll test free agency when his contract runs out.`];
+      if (r.kind === 'counter' || r.kind === 'reject') body.push('Open his CONTRACT tab on the TEAM screen to answer.');
+      this.news = contractReply(this.news, year, week, title, body);
+      any = true;
+    }
+    if (any) void setLeague(l);
   }
 
   /**
    * 6b-1: what a player would ask his own team for a deal starting in `year`, judged on this season so
    * far (form = average game rating, the team's win share) unless `last` gives a finished season's.
    */
-  private asker(year: number, last?: { form: Map<number, number>; winPct: number[] }): (p: Player, teamId: number) => Ask {
+  private asker(year: number, last?: LastSeason): (p: Player, teamId: number) => Ask {
     const l = this.league!;
     const s = this.season;
     const form = last?.form ?? seasonForm(this.leagueStats.boxes);
@@ -2738,11 +2890,16 @@ export class FieldScene extends Phaser.Scene {
   }
 
   /** 6a: START NEXT SEASON: contracts that ran out re-sign (6b-1: at their asking price) or leave, rosters are filled; news for the user. */
-  private newContractYear(year: number, last: { form: Map<number, number>; winPct: number[] }) {
+  private newContractYear(year: number, last: LastSeason) {
     const l = this.league!;
     const me = l.userTeamId!;
     const ask = this.asker(year, last);
-    const done = startContractYear(l, this.saveSeed, year, (p, teamId) => ask(p, teamId).perYear);
+    const done = startContractYear(l, this.saveSeed, year, {
+      askFor: (p, teamId) => ask(p, teamId).perYear,
+      userTeamId: me,
+      // 6b-2: incentives: did he reach his milestone last season?
+      earned: (p, key, target) => (key === 'games' ? (last.games.get(p.id) ?? 0) : ((last.totals[p.id] as Record<string, number> | undefined)?.[key] ?? 0)) >= target,
+    });
     const signed = fillRosters(l, this.saveSeed, year, me);
     const hit = (id: number) => {
       const c = l.players[id].contract;
@@ -2750,7 +2907,7 @@ export class FieldScene extends Phaser.Scene {
     };
     const tag = (id: number) => ({ id, text: `${l.players[id].position}, ${hit(id) || 'free agent'}` });
     this.news = contractNews(this.news, year, {
-      resigned: done[me].resigned.map(tag),
+      resigned: [...done[me].extended, ...done[me].resigned].map(tag),
       left: done[me].left.map((id) => ({ id, text: l.players[id].position })),
       signed: signed.filter((s) => s.teamId === me).map((s) => tag(s.playerId)),
       cap: money(capFor(year)),
@@ -2874,6 +3031,7 @@ export class FieldScene extends Phaser.Scene {
     closeSimRecap();
     closeEndGame();
     closeTeamScreen();
+    closeContractSheet();
     closeResumeGame();
     closeChooseTeam();
     closeBoxScore();
@@ -2912,7 +3070,12 @@ export class FieldScene extends Phaser.Scene {
         this.season = next;
         // 6b-1: the finished season's form and records set the asking prices of expiring contracts.
         const rows = standingRows(s, l.teams);
-        const last = { form: seasonForm(this.leagueStats.boxes), winPct: l.teams.map((t) => rows[t.id]?.pct ?? 0.5) };
+        const last: LastSeason = {
+          form: seasonForm(this.leagueStats.boxes),
+          winPct: l.teams.map((t) => rows[t.id]?.pct ?? 0.5),
+          totals: playerTotals(this.leagueStats.boxes),
+          games: ratedGames(this.leagueStats.boxes),
+        };
         // The finished season's box scores become each player's season totals (keeps the save small).
         this.leagueStats = closeSeasonStats(this.leagueStats, s.year);
         // 5a: last season's news stays a year.
@@ -2926,6 +3089,15 @@ export class FieldScene extends Phaser.Scene {
         this.openSeason();
       },
       onTeam: () => this.openTeam(true),
+      ...(seasonDone(s) && {
+        resign: {
+          unsigned: l.teams[me].roster.filter((id) => {
+            const p = l.players[id];
+            return p.contract && yearsLeft(p.contract, s.year) === 1 && !p.extension;
+          }).length,
+          onOpen: () => this.openTeamOf(me, undefined, true, 'cap'),
+        },
+      }),
       pastSeasons: this.leagueStats.seasons ?? [],
       stats: () => this.seasonStats(),
       onPlayer: (id) => {
@@ -3150,6 +3322,8 @@ export class FieldScene extends Phaser.Scene {
       // 5a: the week's news (results, players of the week, the playoff race, ...).
       if (l.userTeamId !== null)
         this.news = weekNews(this.news, { season: next, teams: this.newsTeams(), boxes: this.leagueStats.boxes, player: (id) => l.players[id], userTeamId: l.userTeamId }, week, FieldScene.CONF_SHORT);
+      // 6b-2: offers sent during the week get their answers.
+      this.answerPendingOffers(week);
       void setSeason(next, this.leagueStats, this.news);
       this.openSeason(week);
     } finally {

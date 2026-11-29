@@ -100,7 +100,7 @@ describe('re-signing with asking prices', () => {
     for (let y = 2; y <= 10; y++) {
       const ask = (p: Player, teamId: number) =>
         askingPrice(p, { year: y, teamId, own: true, winPct: 0.5, starter: wouldStart(p, l.teams[teamId].roster.map((id) => l.players[id])), form: null }).perYear;
-      startContractYear(l, seed, y, ask);
+      startContractYear(l, seed, y, { askFor: ask });
       fillRosters(l, seed, y);
       for (const t of l.teams) expect(t.roster.length).toBeGreaterThanOrEqual(26);
     }

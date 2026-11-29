@@ -27,6 +27,11 @@ export interface Contract {
   bonus: number;
   /** Guaranteed base salary, total ($K), owed in order from the first season. */
   guaranteed: number;
+  /**
+   * 6b-2: a milestone incentive: `amount` ($K) for each season he reaches `target` of stat `key`
+   * ('games' = games rated). Counted on the NEXT season's cap once earned.
+   */
+  incentive?: { amount: number; key: string; target: number };
 }
 
 /** Money left on a team's cap by a released player. */
@@ -34,6 +39,8 @@ export interface DeadMoney {
   year: number;
   amount: number;
   playerId: number;
+  /** 6b-2: an incentive he earned last season (counts on this season's cap, but isn't dead money). */
+  kind?: 'incentive';
 }
 
 /** Cap rules. Not on-field feel, so here rather than in feel.ts (like LEAGUE_GEN). */
@@ -166,6 +173,10 @@ export function isContract(c: unknown): c is Contract {
   if (typeof c !== 'object' || c === null) return false;
   const k = c as Record<string, unknown>;
   const n = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  if (k.incentive !== undefined) {
+    const i = k.incentive as Record<string, unknown>;
+    if (!i || !n(i.amount) || typeof i.key !== 'string' || !n(i.target)) return false;
+  }
   return typeof k.signed === 'number' && Number.isInteger(k.signed) && n(k.years) && (k.years as number) >= 1 && n(k.salary) && n(k.bonus) && n(k.guaranteed);
 }
 
@@ -187,17 +198,23 @@ export interface CapSheet {
 
 const teamIds = (t: Team) => [...t.roster, ...t.practice];
 
+/** A player's cap hit in a season: his contract, or (6b-2) the new deal that follows it. */
+export function hitIn(p: Player, year: number): number {
+  return (p.contract ? capHit(p.contract, year) : 0) + (p.extension ? capHit(p.extension, year) : 0);
+}
+
 export function capSheet(league: League, teamId: number, year: number): CapSheet {
   const t = league.teams[teamId];
   let players = 0;
   let next = 0;
   for (const id of teamIds(t)) {
-    const c = league.players[id].contract;
-    if (!c) continue;
-    players += capHit(c, year);
-    next += capHit(c, year + 1);
+    const p = league.players[id];
+    players += hitIn(p, year);
+    next += hitIn(p, year + 1);
   }
-  const dead = (t.dead ?? []).filter((d) => d.year === year).reduce((a, d) => a + d.amount, 0);
+  const charges = (t.dead ?? []).filter((d) => d.year === year);
+  players += charges.filter((d) => d.kind === 'incentive').reduce((a, d) => a + d.amount, 0);
+  const dead = charges.filter((d) => d.kind !== 'incentive').reduce((a, d) => a + d.amount, 0);
   const cap = capFor(year);
   return { year, cap, floor: floorFor(year), players, dead, payroll: players + dead, space: cap - players - dead, nextCommitted: next, nextCap: capFor(year + 1) };
 }
@@ -222,7 +239,11 @@ export function canRelease(league: League, teamId: number, playerId: number): Re
 export function releasePlayer(league: League, teamId: number, playerId: number, year: number): number {
   const t = league.teams[teamId];
   const p = league.players[playerId];
-  const dead = p.contract ? deadIfCut(p.contract, year) : 0;
+  // 6b-2: a new deal he'd agreed (starting next season) goes too: its bonus and guarantees are dead money now.
+  const dead = (p.contract ? deadIfCut(p.contract, year) : 0) + (p.extension ? deadIfCut(p.extension, p.extension.signed) : 0);
+  delete p.extension;
+  delete p.promise;
+  if (league.talks) delete league.talks[playerId];
   t.roster = t.roster.filter((id) => id !== playerId);
   t.practice = t.practice.filter((id) => id !== playerId);
   if (dead > 0) t.dead = [...(t.dead ?? []), { year, amount: dead, playerId }];
@@ -307,13 +328,49 @@ export const MAX_OVERPAY = 1.25;
  * `askFor` (6b-1): what he asks his own team per season ($K; agents.ts `askingPrice`). Missing = his
  * market value, +/- MARKET.noise.
  */
-export function startContractYear(league: League, seed: number, year: number, askFor?: (p: Player, teamId: number) => number): { resigned: number[]; left: number[] }[] {
+export interface ContractYearOptions {
+  /** 6b-1: what he asks his own team per season ($K). Missing = market value +/- noise. */
+  askFor?: (p: Player, teamId: number) => number;
+  /** 6b-2: the user's team: nobody re-signs automatically (a player without a new deal leaves). */
+  userTeamId?: number | null;
+  /** 6b-2: did he reach his incentive's milestone last season? */
+  earned?: (p: Player, key: string, target: number) => boolean;
+}
+
+export function startContractYear(league: League, seed: number, year: number, opts: ContractYearOptions = {}): { resigned: number[]; left: number[]; extended: number[] }[] {
   const rng = createRng((seed ^ CONTRACT_SALT ^ 0x51 ^ Math.imul(year, 0x85ebca6b)) >>> 0);
+  const askFor = opts.askFor;
+  league.talks = {};
   return league.teams.map((t) => {
     t.dead = (t.dead ?? []).filter((d) => d.year >= year);
+    // 6b-2: incentives earned last season land on this season's cap.
+    for (const id of t.roster) {
+      const p = league.players[id];
+      const inc = p.contract?.incentive;
+      if (inc && isActive(p.contract!, year - 1) && opts.earned?.(p, inc.key, inc.target)) t.dead.push({ year, amount: inc.amount, playerId: id, kind: 'incentive' });
+    }
+    // 6b-2: new deals agreed last season start now.
+    const extended: number[] = [];
+    for (const id of [...t.roster, ...t.practice]) {
+      const p = league.players[id];
+      if (p.extension && (!p.contract || lastYear(p.contract) < year)) {
+        p.contract = p.extension;
+        delete p.extension;
+        extended.push(id);
+      }
+    }
     const expired = (ids: number[]) => ids.map((id) => league.players[id]).filter((p) => !p.contract || lastYear(p.contract) < year);
     for (const p of expired(t.practice)) p.contract = practiceContract(rng, year);
-    const due = expired(t.roster).sort((a, b) => currentAbility(b) - currentAbility(a));
+    let due = expired(t.roster).sort((a, b) => currentAbility(b) - currentAbility(a));
+    if (t.id === opts.userTeamId) {
+      // Your players re-sign only through the contract sheet: the rest leave.
+      for (const p of due) {
+        delete p.contract;
+        t.roster = t.roster.filter((id) => id !== p.id);
+        league.freeAgents = [...(league.freeAgents ?? []).filter((id) => id !== p.id), p.id];
+      }
+      return { resigned: [], left: due.map((p) => p.id), extended };
+    }
     for (const p of due) delete p.contract;
     const min = minSalary(year);
     let space = capSheet(league, t.id, year).space;
@@ -336,7 +393,7 @@ export function startContractYear(league: League, seed: number, year: number, as
       space -= capHit(p.contract, year);
       resigned.push(p.id);
     });
-    return { resigned, left };
+    return { resigned, left, extended };
   });
 }
 

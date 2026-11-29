@@ -13,6 +13,7 @@ import { PEAK_AGE, POSITIONS, PRACTICE_MAX, ROSTER_TARGET, STARTERS, type Positi
 import { ATTRIBUTE_KEYS, HIDDEN, type Attributes, type Hidden } from '../players/attributes';
 import { TEAM_DEFS, type TeamDef } from './teams';
 import { isContract, type DeadMoney } from '../finance/contracts';
+import { isTalk, type Talk } from '../finance/negotiation';
 
 export interface Team extends TeamDef {
   id: number;
@@ -34,6 +35,8 @@ export interface League {
   userTeamId: number | null;
   /** 6a: released players with no team (6c: free agency). */
   freeAgents?: number[];
+  /** 6b-2: contract talks this season, by player id (cleared at each new season). */
+  talks?: Record<number, Talk>;
 }
 
 /** League generation tuning (not on-field feel, so it lives here rather than in feel.ts). */
@@ -243,10 +246,15 @@ export function sanitizeLeague(raw: unknown): League | null {
     if (typeof p !== 'object' || p === null || p.id !== i || typeof p.attributes !== 'object' || typeof p.hidden !== 'object') return null;
     // 6a: a damaged contract is dropped (a new one is made on load).
     if (p.contract !== undefined && !isContract(p.contract)) delete p.contract;
+    if (p.extension !== undefined && !isContract(p.extension)) delete p.extension;
+  }
+  if (l.talks !== undefined) {
+    if (!l.talks || typeof l.talks !== 'object') l.talks = {};
+    else for (const [k, v] of Object.entries(l.talks)) if (!isTalk(v)) delete l.talks[Number(k)];
   }
   if (l.freeAgents !== undefined && !(Array.isArray(l.freeAgents) && l.freeAgents.every(okId))) l.freeAgents = [];
   for (const t of l.teams) {
-    if (t.dead !== undefined && !(Array.isArray(t.dead) && t.dead.every((d) => d && typeof d.year === 'number' && typeof d.amount === 'number' && Number.isFinite(d.amount)))) t.dead = [];
+    if (t.dead !== undefined && !(Array.isArray(t.dead) && t.dead.every((d) => d && typeof d.year === 'number' && typeof d.amount === 'number' && Number.isFinite(d.amount) && (d.kind === undefined || d.kind === 'incentive')))) t.dead = [];
   }
   const user = l.userTeamId;
   if (!(user === null || (typeof user === 'number' && Number.isInteger(user) && user >= 0 && user < l.teams.length))) return null;

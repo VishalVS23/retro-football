@@ -207,10 +207,11 @@ export type Response =
   | { kind: 'walk' };
 
 /** His answer: accept (worth at least the ask), counter (close), or reject (a lowball; too many and he walks). */
-export function respond(p: Player, offer: Offer, talks: Talks, year: number): Response {
+export function respond(p: Player, offer: Offer, talks: Talks, year: number, terms: { ratio: number; extra: number } = { ratio: 1, extra: 0 }): Response {
   const n = NEGOTIATION;
   const style = AGENCIES[agencyOf(p)].style;
-  const worth = offerWorth(offer, talks.ask);
+  // 6b-2: the role promised and any incentive change what the offer is worth to him.
+  const worth = offerWorth(offer, talks.ask) * terms.ratio + terms.extra;
   if (offer.perYear >= minSalary(year) && worth >= talks.ask.perYear) return { kind: 'accept' };
   if (worth >= talks.ask.perYear * n.styleCounterFloor[style]) {
     const perYear = Math.max(minSalary(year), Math.round(talks.ask.perYear - n.styleGive[style] * (talks.ask.perYear - worth)));
@@ -236,6 +237,13 @@ export function seasonForm(boxes: Readonly<Record<number, BoxScore>>): Map<numbe
   }
   const out = new Map<number, number>();
   for (const [id, [total, games]] of sum) if (games >= NEGOTIATION.formGames) out.set(id, total / games);
+  return out;
+}
+
+/** 6b-2: games each player was rated in over a season's box scores. */
+export function ratedGames(boxes: Readonly<Record<number, BoxScore>>): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const b of Object.values(boxes)) for (const t of b.teams) for (const id of Object.keys(t.ratings ?? {})) out.set(Number(id), (out.get(Number(id)) ?? 0) + 1);
   return out;
 }
 

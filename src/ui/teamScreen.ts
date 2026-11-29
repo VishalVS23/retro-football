@@ -39,6 +39,8 @@ export interface TeamScreenOptions {
     contract: (playerId: number) => ContractView | null;
     /** Releases him (the screen is then opened again by the caller). */
     onRelease: (playerId: number) => void;
+    /** 6b-2: opens the contract sheet for him (call `refreshTeamScreen` when it closes). */
+    onNegotiate?: (playerId: number) => void;
   };
 }
 
@@ -58,9 +60,15 @@ type Filter = 'all' | 'offense' | 'defense' | 'special';
 type Tab = 'overview' | 'ratings' | 'stats' | 'contract';
 
 let close: (() => void) | null = null;
+let refresh: (() => void) | null = null;
 
 export function closeTeamScreen() {
   close?.();
+}
+
+/** 6b-2: draws the open TEAM screen again (after the contract sheet closes). */
+export function refreshTeamScreen() {
+  refresh?.();
 }
 
 /** Text from our own data still goes through this before landing in HTML. */
@@ -150,7 +158,13 @@ function capHtml(v: CapView): string {
         .map((d) => `<tr class="dim"><td class="l">${esc(d.name)}</td><td>${money(d.amount)}</td></tr>`)
         .join('')}</table></div>`
     : '';
+  const expiring = v.expiring.length
+    ? `<div class="ts-section"><div class="ts-h">EXPIRING CONTRACTS (RE-SIGN OR THEY LEAVE AT SEASON END)</div><table class="ts-stable ts-captable">${v.expiring
+        .map((r) => `<tr data-id="${r.id}" class="ts-caprow"><td class="l name">${esc(r.name)}</td><td class="l"><span class="ts-pos pos-${r.pos}">${r.pos}</span></td><td class="l">${esc(r.status)}</td></tr>`)
+        .join('')}</table></div>`
+    : '';
   return `
+    ${expiring}
     <div class="ts-capboxes">
       ${box('CAP', money(s.cap))}${box('PAYROLL', money(s.payroll))}${box('DEAD MONEY', money(s.dead))}${box('SPACE', money(s.space), s.space < 0 ? 'bad' : 'good')}
     </div>
@@ -185,6 +199,9 @@ function contractHtml(c: ContractView | null, confirm: boolean): string {
       <div class="ts-h">AGENT</div>
       <div class="ts-text">${esc(c.agent.toUpperCase())} (${c.agentStyle}). CARES MOST ABOUT: ${c.priority}.</div>
       ${c.ask ? `<div class="ts-text">IN HIS LAST SEASON. TO STAY HE WOULD ASK ABOUT ${money(c.ask.perYear)} A SEASON FOR ${c.ask.years} SEASON${c.ask.years === 1 ? '' : 'S'}, ${Math.round(c.ask.guarantee * 100)}% GUARANTEED.</div>` : ''}
+      ${c.extension ? `<div class="ts-text good">NEW DEAL AGREED: ${c.extension.years} SEASON${c.extension.years === 1 ? '' : 'S'} FROM SEASON ${c.extension.start}, ${money(c.extension.perYear)} A SEASON${c.extension.incentive ? ` + ${money(c.extension.incentive)} INCENTIVE` : ''}.</div>` : ''}
+      ${c.status && !c.extension ? `<div class="ts-text">TALKS: ${esc(c.status)}.</div>` : ''}
+      ${c.negotiable ? '<button type="button" class="ts-negotiate" data-act="negotiate">NEGOTIATE &gt;</button>' : ''}
     </div>
     <div class="ts-section">
       <div class="ts-h">IF RELEASED NOW</div>
@@ -365,6 +382,10 @@ export function openTeamScreen(o: TeamScreenOptions) {
       return;
     }
     const act = t.closest<HTMLElement>('[data-act]')?.dataset.act;
+    if (act === 'negotiate' && player && o.finance?.onNegotiate) {
+      o.finance.onNegotiate(player.player.id);
+      return;
+    }
     if (act === 'release' && player && o.finance) {
       if (!confirm) {
         confirm = true;
@@ -397,7 +418,13 @@ export function openTeamScreen(o: TeamScreenOptions) {
   window.addEventListener('keyup', onKey, true);
   document.body.appendChild(el);
   render();
+  refresh = () => {
+    const top = main.scrollTop;
+    render();
+    main.scrollTop = top;
+  };
   close = () => {
+    refresh = null;
     window.removeEventListener('keydown', onKey, true);
     window.removeEventListener('keyup', onKey, true);
     el.remove();

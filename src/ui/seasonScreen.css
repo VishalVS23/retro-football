@@ -558,3 +558,7 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+.ss-note.warn {
+  color: #ff7a7a;
+}

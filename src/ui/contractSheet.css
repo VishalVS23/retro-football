@@ -1,0 +1,179 @@
+/* Stage 6b-2: the contract sheet (a paper contract on a clipboard). */
+#contract-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: rgba(8, 16, 28, 0.78);
+  font-family: 'Press Start 2P', monospace;
+}
+.cs-board {
+  position: relative;
+  width: min(640px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #8a5a2b;
+  border: 3px solid #0d1b2a;
+  border-radius: 6px;
+  padding: 14px 10px 10px;
+  box-shadow: 0 4px 0 #0d1b2a;
+}
+.cs-clip {
+  position: absolute;
+  top: -6px;
+  left: 50%;
+  width: 90px;
+  height: 16px;
+  margin-left: -45px;
+  background: #b9c2cc;
+  border: 3px solid #0d1b2a;
+  border-radius: 3px;
+}
+.cs-paper {
+  position: relative;
+  overflow-y: auto;
+  touch-action: pan-y;
+  background: #f4efe1 repeating-linear-gradient(transparent 0 15px, #dcd3bd 15px 16px);
+  color: #0d1b2a;
+  border: 2px solid #0d1b2a;
+  padding: 10px 12px;
+  font-size: 8px;
+  line-height: 1.6;
+}
+.cs-title {
+  font-size: 10px;
+  color: #8f2d2d;
+  margin-bottom: 6px;
+}
+.cs-who b {
+  font-weight: normal;
+  font-size: 10px;
+}
+.cs-line {
+  margin-top: 4px;
+}
+.cs-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 10px;
+  align-items: center;
+  margin: 8px 0;
+}
+.cs-label {
+  color: #5a4a2a;
+}
+.cs-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cs-step b {
+  font-weight: normal;
+  font-size: 10px;
+  min-width: 56px;
+  text-align: center;
+}
+.cs-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.cs-pm,
+.cs-opt,
+.cs-send,
+.cs-close {
+  font: inherit;
+  font-size: 8px;
+  color: #0d1b2a;
+  border: 2px solid #0d1b2a;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.cs-pm {
+  width: 26px;
+  height: 22px;
+  background: #ffd166;
+}
+.cs-opt {
+  padding: 5px 6px;
+  background: #fffaf0;
+}
+.cs-opt.on {
+  background: #0d1b2a;
+  color: #ffd166;
+}
+.cs-small {
+  font-size: 7px;
+  color: #5a4a2a;
+}
+.cs-good {
+  color: #1f7a33;
+}
+.cs-bad {
+  color: #b02a2a;
+}
+.cs-msg {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border: 2px dashed #0d1b2a;
+  background: #fffaf0;
+}
+.cs-msg.good {
+  color: #1f7a33;
+}
+.cs-msg.bad {
+  color: #b02a2a;
+}
+.cs-msg.note {
+  color: #6a3f9a;
+}
+.cs-btns {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.cs-send {
+  padding: 9px 12px;
+  background: #3fbf5f;
+  box-shadow: 0 3px 0 #0d1b2a;
+}
+.cs-send:disabled {
+  background: #b8b0a0;
+  cursor: default;
+}
+.cs-close {
+  padding: 9px 12px;
+  background: #d64545;
+  box-shadow: 0 3px 0 #0d1b2a;
+}
+.cs-stamp {
+  position: absolute;
+  right: 14px;
+  top: 30px;
+  padding: 6px 12px;
+  font-size: 18px;
+  color: #b02a2a;
+  border: 4px solid #b02a2a;
+  border-radius: 4px;
+  transform: rotate(-12deg);
+  opacity: 0.85;
+  pointer-events: none;
+  animation: cs-stamp 0.35s ease-out;
+}
+@keyframes cs-stamp {
+  from {
+    transform: rotate(-12deg) scale(2.4);
+    opacity: 0;
+  }
+  to {
+    transform: rotate(-12deg) scale(1);
+    opacity: 0.85;
+  }
+}

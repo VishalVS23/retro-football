@@ -47,6 +47,8 @@ export interface SeasonScreenOptions {
   /** Bye week: sim everyone else's games. */
   onSimWeek: () => void;
   onNextSeason: () => void;
+  /** 6b-2: the re-sign window (season over): your expiring contracts not yet signed, and opening them. */
+  resign?: { unsigned: number; onOpen: () => void };
   onTeam: () => void;
   /** 4b: does this game have a box score, and open it. */
   hasBox?: (gameId: number) => boolean;
@@ -176,7 +178,8 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
           <div class="ss-big">${logo(champ.champion, 48)}<span>${esc(t(champ.champion).city.toUpperCase())} ${esc(t(champ.champion).nickname.toUpperCase())}</span></div>
           <div class="ss-note">BEAT ${esc(t(champ.runnerUp).abbr)} ${w}-${l}${champ.game.ot ? ' (OT)' : ''} IN THE CHAMPIONSHIP</div>
           <div class="ss-note">YOUR SEASON: ${esc(t(me).abbr)} ${rec(me)} · ${resultWords(playoffResult(s, me))}</div>
-          <div class="ss-btns"><button type="button" class="ss-btn go" data-act="next">START NEXT SEASON &gt;</button></div>
+          ${o.resign?.unsigned ? `<div class="ss-note warn">${o.resign.unsigned} EXPIRING CONTRACT${o.resign.unsigned === 1 ? '' : 'S'} NOT SIGNED: THEY LEAVE WHEN THE NEXT SEASON STARTS.</div>` : ''}
+          <div class="ss-btns">${o.resign ? '<button type="button" class="ss-btn sim" data-act="resign">RE-SIGN PLAYERS</button>' : ''}<button type="button" class="ss-btn go" data-act="next">START NEXT SEASON &gt;</button></div>
         </div>`;
     } else if (round && !teamGame(s, me)) {
       // 4e: playoffs, and we're not playing this round (a bye as a top-2 seed, knocked out, or missed).
@@ -465,6 +468,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
     if (a === 'simweek') o.onSimWeek();
     if (a === 'next') o.onNextSeason();
     if (a === 'team') o.onTeam();
+    if (a === 'resign') o.resign?.onOpen();
   };
   el.addEventListener('click', (e) => {
     const target = e.target as HTMLElement;

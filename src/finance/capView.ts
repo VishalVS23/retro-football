@@ -5,7 +5,7 @@ import { fullName, type Player } from '../players/player';
 import { AGENCIES, agencyOf, mainPriority, PRIORITY_WORDS, STYLE_WORDS, type Ask } from './agents';
 import type { Position } from '../players/positions';
 import type { League } from '../league/league';
-import { canRelease, capHit, capSheet, contractYears, deadIfCut, lastYear, marketValue, yearsLeft, type CapSheet, type ReleaseCheck } from './contracts';
+import { canRelease, money, capHit, capSheet, contractYears, deadIfCut, lastYear, marketValue, yearsLeft, type CapSheet, type ReleaseCheck } from './contracts';
 
 export interface CapRow {
   id: number;
@@ -20,13 +20,27 @@ export interface CapRow {
 
 export interface CapView {
   sheet: CapSheet;
+  /** 6b-2 (your team only): players in their last season and where their contract stands. */
+  expiring: { id: number; name: string; pos: Position; status: string }[];
   /** Everyone on the team, biggest cap hit first. */
   rows: CapRow[];
   /** This season's dead money, biggest first. */
   dead: { name: string; amount: number }[];
 }
 
-export function capView(league: League, teamId: number, year: number): CapView {
+/** 6b-2: where a player in his last season stands with you. */
+export function talkStatus(league: League, p: Player, year: number): string {
+  if (p.extension) return `SIGNED: ${p.extension.years} YR${p.extension.years === 1 ? '' : 'S'} FROM SEASON ${p.extension.signed}`;
+  const t = league.talks?.[p.id];
+  if (t && t.year === year) {
+    if (t.walked) return 'BROKE OFF TALKS';
+    if (t.pending) return 'OFFER SENT';
+    if (t.strikes || t.last) return `ASKING ${money(t.ask.perYear)} A SEASON`;
+  }
+  return 'NOT SIGNED';
+}
+
+export function capView(league: League, teamId: number, year: number, mine = false): CapView {
   const t = league.teams[teamId];
   const rows: CapRow[] = [];
   for (const [ids, practice] of [
@@ -42,9 +56,15 @@ export function capView(league: League, teamId: number, year: number): CapView {
   rows.sort((a, b) => b.capHit - a.capHit || a.name.localeCompare(b.name));
   const dead = (t.dead ?? [])
     .filter((d) => d.year === year)
-    .map((d) => ({ name: league.players[d.playerId] ? fullName(league.players[d.playerId]) : 'A released player', amount: d.amount }))
+    .map((d) => ({ name: (d.kind === 'incentive' ? 'INCENTIVE EARNED: ' : '') + (league.players[d.playerId] ? fullName(league.players[d.playerId]) : 'A released player'), amount: d.amount }))
     .sort((a, b) => b.amount - a.amount);
-  return { sheet: capSheet(league, teamId, year), rows, dead };
+  const expiring = mine
+    ? t.roster
+        .map((id) => league.players[id])
+        .filter((p) => p.contract && yearsLeft(p.contract, year) === 1)
+        .map((p) => ({ id: p.id, name: fullName(p), pos: p.position, status: talkStatus(league, p, year) }))
+    : [];
+  return { sheet: capSheet(league, teamId, year), expiring, rows, dead };
 }
 
 export interface ContractView {
@@ -71,6 +91,11 @@ export interface ContractView {
   priority: string;
   /** 6b-1: in his last season, what he'd ask to stay (per season, seasons); else null. */
   ask: Ask | null;
+  /** 6b-2: you can open the contract sheet for him (your player, last season, no new deal yet, still talking). */
+  negotiable: boolean;
+  /** 6b-2: where talks stand (your players in their last season), and a new deal already agreed. */
+  status: string | null;
+  extension: { years: number; perYear: number; start: number; incentive: number } | null;
 }
 
 export function contractView(
@@ -102,6 +127,10 @@ export function contractView(
     agent: AGENCIES[agencyOf(p)].name,
     agentStyle: STYLE_WORDS[AGENCIES[agencyOf(p)].style],
     priority: PRIORITY_WORDS[mainPriority(p)],
-    ask: askFor && yearsLeft(c, year) === 1 ? askFor(p, teamId) : null,
+    ask: askFor && yearsLeft(c, year) === 1 && !p.extension ? askFor(p, teamId) : null,
+    negotiable:
+      releaseAllowed && yearsLeft(c, year) === 1 && !p.extension && !league.teams[teamId].practice.includes(playerId) && !(league.talks?.[playerId]?.year === year && league.talks[playerId].walked),
+    status: releaseAllowed && yearsLeft(c, year) === 1 ? talkStatus(league, p, year) : null,
+    extension: p.extension ? { years: p.extension.years, perYear: capHit(p.extension, p.extension.signed), start: p.extension.signed, incentive: p.extension.incentive?.amount ?? 0 } : null,
   };
 }

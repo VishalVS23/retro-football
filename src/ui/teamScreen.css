@@ -539,3 +539,19 @@
 .ts-release.confirm {
   background: var(--ts-gold);
 }
+
+.ts-negotiate {
+  margin-top: 8px;
+  padding: 9px 12px;
+  font: inherit;
+  font-size: 8px;
+  background: #3fbf5f;
+  color: var(--ts-navy);
+  border: 2px solid var(--ts-navy);
+  border-radius: 3px;
+  box-shadow: 0 3px 0 var(--ts-navy);
+  cursor: pointer;
+}
+.ts-text.good {
+  color: #6be675;
+}

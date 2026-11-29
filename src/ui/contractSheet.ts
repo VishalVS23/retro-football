@@ -1,0 +1,153 @@
+/**
+ * The contract sheet (Stage 6b-2): a paper contract on a clipboard. Salary per season, seasons,
+ * guaranteed share, the role you promise and a milestone incentive; SEND OFFER. In the re-sign
+ * window he answers at once (a SIGNED stamp when he accepts); in the season the offer is sent and
+ * he answers after the next week, in the inbox. Look only: the caller judges offers.
+ */
+import '@fontsource/press-start-2p/latin-400.css';
+import './contractSheet.css';
+import { money } from '../finance/contracts';
+import type { Ask } from '../finance/agents';
+import { moneyStep, ROLE_IDS, ROLE_NAMES, TERMS, type RoleId, type SheetOffer } from '../finance/negotiation';
+
+export type SheetResult =
+  | { kind: 'accept'; message: string }
+  | { kind: 'counter' | 'reject'; message: string; ask: Ask }
+  | { kind: 'walk' | 'pending' | 'blocked'; message: string };
+
+export interface ContractSheetOptions {
+  name: string;
+  pos: string;
+  age: number;
+  agent: string;
+  agentStyle: string;
+  priority: string;
+  /** The season the deal would start in. */
+  start: number;
+  ask: Ask;
+  range: [number, number];
+  /** The role he expects (the sheet starts on it). */
+  expected: RoleId;
+  milestone: string;
+  /** He answers at once (the re-sign window) or after the next week (in the season). */
+  instant: boolean;
+  /** His last answer, and whether he still talks / has an offer waiting. */
+  status: string | null;
+  walked: boolean;
+  pending: boolean;
+  /** Next season's cap and what's already committed (without him). */
+  nextCap: number;
+  nextCommitted: number;
+  onSend: (offer: SheetOffer) => SheetResult;
+  onClose: () => void;
+}
+
+let close: (() => void) | null = null;
+export function closeContractSheet() {
+  close?.();
+}
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+export function openContractSheet(o: ContractSheetOptions) {
+  closeContractSheet();
+  let ask = o.ask;
+  let range = o.range;
+  const offer: SheetOffer = {
+    years: Math.min(5, Math.max(1, ask.years)),
+    perYear: Math.round(ask.perYear / moneyStep(ask.perYear)) * moneyStep(ask.perYear),
+    guarantee: Math.round(ask.guarantee * 20) / 20,
+    role: o.expected,
+    incentive: 0,
+  };
+  let message = o.status;
+  let tone: 'good' | 'bad' | 'note' = 'note';
+  let done = o.walked || o.pending;
+  let signed = false;
+
+  const el = document.createElement('div');
+  el.id = 'contract-sheet';
+  const render = () => {
+    const space = o.nextCap - o.nextCommitted - offer.perYear;
+    const btn = (attr: string, label: string, on: boolean) => `<button type="button" class="cs-opt${on ? ' on' : ''}" ${attr}>${label}</button>`;
+    el.innerHTML = `
+      <div class="cs-board" role="dialog" aria-label="Contract">
+        <div class="cs-clip"></div>
+        <div class="cs-paper">
+          <div class="cs-title">PLAYER CONTRACT · FROM SEASON ${o.start}</div>
+          <div class="cs-who"><b>${esc(o.name.toUpperCase())}</b> · ${o.pos} · AGE ${o.age}</div>
+          <div class="cs-line">AGENT: ${esc(o.agent.toUpperCase())} (${o.agentStyle}) · CARES MOST ABOUT ${o.priority}</div>
+          <div class="cs-line">HE WANTS: ${money(range[0])} - ${money(range[1])} A SEASON, ${ask.years} SEASON${ask.years === 1 ? '' : 'S'}, ~${Math.round(ask.guarantee * 100)}% GUARANTEED</div>
+          <div class="cs-grid">
+            <span class="cs-label">SALARY</span>
+            <span class="cs-step"><button type="button" class="cs-pm" data-money="-1">-</button><b>${money(offer.perYear)}</b><button type="button" class="cs-pm" data-money="1">+</button> A SEASON</span>
+            <span class="cs-label">SEASONS</span>
+            <span class="cs-opts">${[1, 2, 3, 4, 5].map((y) => btn(`data-years="${y}"`, `${y} YR`, offer.years === y)).join('')}</span>
+            <span class="cs-label">GUARANTEED</span>
+            <span class="cs-step"><button type="button" class="cs-pm" data-g="-1">-</button><b>${Math.round(offer.guarantee * 100)}%</b><button type="button" class="cs-pm" data-g="1">+</button> ${money(Math.round(offer.perYear * offer.years * offer.guarantee))}</span>
+            <span class="cs-label">ROLE</span>
+            <span class="cs-opts">${ROLE_IDS.map((r) => btn(`data-role="${r}"`, ROLE_NAMES[r], offer.role === r)).join('')}</span>
+            <span class="cs-label">INCENTIVE</span>
+            <span class="cs-opts">${TERMS.incentiveAmounts.map((a) => btn(`data-inc="${a}"`, a ? money(a) : 'NONE', offer.incentive === a)).join('')}<span class="cs-small">FOR ${o.milestone} IN A SEASON</span></span>
+          </div>
+          <div class="cs-line">TOTAL ${money(offer.perYear * offer.years)} OVER ${offer.years} SEASON${offer.years === 1 ? '' : 'S'} · CAP SPACE IN SEASON ${o.start} AFTER: <span class="${space < 0 ? 'cs-bad' : 'cs-good'}">${money(space)}</span></div>
+          ${message ? `<div class="cs-msg ${tone}">${esc(message)}</div>` : ''}
+          <div class="cs-btns">
+            <button type="button" class="cs-send" data-act="send" ${done ? 'disabled' : ''}>${o.instant ? 'SEND OFFER' : 'SEND OFFER (ANSWER AFTER THIS WEEK)'}</button>
+            <button type="button" class="cs-close" data-act="close">CLOSE</button>
+          </div>
+          ${signed ? `<div class="cs-stamp">SIGNED</div>` : ''}
+        </div>
+      </div>`;
+  };
+  el.addEventListener('click', (e) => {
+    const t = (e.target as HTMLElement).closest<HTMLElement>('button');
+    if (!t) return;
+    if (t.dataset.act === 'close') {
+      closeContractSheet();
+      o.onClose();
+      return;
+    }
+    if (done && t.dataset.act !== 'close') return;
+    if (t.dataset.money) {
+      const step = moneyStep(offer.perYear + (t.dataset.money === '-1' ? -1 : 0));
+      offer.perYear = Math.max(step, offer.perYear + Number(t.dataset.money) * step);
+    }
+    if (t.dataset.g) offer.guarantee = Math.min(1, Math.max(0, Math.round((offer.guarantee + Number(t.dataset.g) * 0.05) * 20) / 20));
+    if (t.dataset.years) offer.years = Number(t.dataset.years);
+    if (t.dataset.role) offer.role = t.dataset.role as RoleId;
+    if (t.dataset.inc) offer.incentive = Number(t.dataset.inc);
+    if (t.dataset.act === 'send') {
+      const r = o.onSend({ ...offer });
+      message = r.message;
+      tone = r.kind === 'accept' || r.kind === 'pending' ? 'good' : r.kind === 'counter' ? 'note' : 'bad';
+      if (r.kind === 'counter' || r.kind === 'reject') {
+        ask = r.ask;
+        range = [Math.round((ask.perYear * 0.94) / 100) * 100, Math.round((ask.perYear * 1.04) / 100) * 100];
+      }
+      if (r.kind === 'accept') signed = true;
+      if (r.kind === 'accept' || r.kind === 'walk' || r.kind === 'pending') done = true;
+    }
+    render();
+  });
+  el.addEventListener('pointerdown', (e) => e.stopPropagation());
+  const onKey = (e: KeyboardEvent) => {
+    if ((e.target as HTMLElement | null)?.closest?.('input, select, textarea')) return;
+    e.stopImmediatePropagation();
+    if (e.type === 'keydown' && e.key === 'Escape') {
+      e.preventDefault();
+      closeContractSheet();
+      o.onClose();
+    }
+  };
+  window.addEventListener('keydown', onKey, true);
+  window.addEventListener('keyup', onKey, true);
+  document.body.appendChild(el);
+  render();
+  close = () => {
+    window.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('keyup', onKey, true);
+    el.remove();
+    close = null;
+  };
+}

@@ -448,6 +448,11 @@ export function contractNews(
   return add(store, [{ year, week: 0, kind: 'contracts', title: `CONTRACTS: ${o.resigned.length} RE-SIGNED, ${o.left.length} LEFT`, body, mine: true }]);
 }
 
+/** 6b-2: an agent's answer to an in-season offer (one message, tokens allowed). */
+export function contractReply(store: NewsStore, year: number, week: number, title: string, body: string[]): NewsStore {
+  return add(store, [{ year, week, kind: 'contracts', title, body, mine: true }]);
+}
+
 /** Keep this season and last (older news goes, so the save doesn't grow forever). */
 export function pruneNews(store: NewsStore, year: number): NewsStore {
   return {
