@@ -555,3 +555,22 @@
 .ts-text.good {
   color: #6be675;
 }
+
+.ts-tag {
+  margin: 8px 0 0 6px;
+  padding: 9px 12px;
+  font: inherit;
+  font-size: 8px;
+  background: #b38cff;
+  color: var(--ts-navy);
+  border: 2px solid var(--ts-navy);
+  border-radius: 3px;
+  box-shadow: 0 3px 0 var(--ts-navy);
+  cursor: pointer;
+}
+.ts-tag.confirm {
+  background: var(--ts-gold);
+}
+.ts-text.warn {
+  color: #ff7a7a;
+}

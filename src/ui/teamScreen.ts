@@ -41,6 +41,8 @@ export interface TeamScreenOptions {
     onRelease: (playerId: number) => void;
     /** 6b-2: opens the contract sheet for him (call `refreshTeamScreen` when it closes). */
     onNegotiate?: (playerId: number) => void;
+    /** 6b-3: franchise-tags him (the screen is then drawn again). */
+    onTag?: (playerId: number) => void;
   };
 }
 
@@ -176,7 +178,7 @@ function capHtml(v: CapView): string {
 }
 
 /** 6a: the CONTRACT tab: each season left, what releasing him would do, and the RELEASE button. */
-function contractHtml(c: ContractView | null, confirm: boolean): string {
+function contractHtml(c: ContractView | null, confirm: boolean, tagConfirm = false): string {
   if (!c) return '<div class="ts-section"><div class="ts-text">NO CONTRACT: A FREE AGENT.</div></div>';
   const rows = c.rows
     .map((r) => `<tr><td class="l">SEASON ${r.year}</td><td>${money(r.salary)}</td><td>${money(r.bonus)}</td><td>${money(r.capHit)}</td><td>${r.guaranteed ? money(r.guaranteed) : '-'}</td></tr>`)
@@ -191,7 +193,7 @@ function contractHtml(c: ContractView | null, confirm: boolean): string {
   return `
     <div class="ts-section">
       <div class="ts-h">CONTRACT</div>
-      <div class="ts-text">${c.years}-SEASON DEAL SIGNED IN SEASON ${c.signed}. ${c.yearsLeft} SEASON${c.yearsLeft === 1 ? '' : 'S'} LEFT (THROUGH SEASON ${c.through}).</div>
+      <div class="ts-text">${c.years}-SEASON DEAL ${c.signed >= 1 ? `STARTING IN SEASON ${c.signed}` : `SIGNED BEFORE SEASON 1`}. ${c.yearsLeft} SEASON${c.yearsLeft === 1 ? '' : 'S'} LEFT (THROUGH SEASON ${c.through}).</div>
       <div class="ts-text">STILL TO COME ${money(c.remaining)}, OF IT GUARANTEED ${money(c.guaranteedLeft)}. MARKET VALUE ABOUT ${money(c.market)} A SEASON.</div>
       <table class="ts-stable"><tr><th class="l">SEASON</th><th>SALARY</th><th>BONUS</th><th>CAP HIT</th><th>GUAR.</th></tr>${rows}</table>
     </div>
@@ -199,9 +201,23 @@ function contractHtml(c: ContractView | null, confirm: boolean): string {
       <div class="ts-h">AGENT</div>
       <div class="ts-text">${esc(c.agent.toUpperCase())} (${c.agentStyle}). CARES MOST ABOUT: ${c.priority}.</div>
       ${c.ask ? `<div class="ts-text">IN HIS LAST SEASON. TO STAY HE WOULD ASK ABOUT ${money(c.ask.perYear)} A SEASON FOR ${c.ask.years} SEASON${c.ask.years === 1 ? '' : 'S'}, ${Math.round(c.ask.guarantee * 100)}% GUARANTEED.</div>` : ''}
-      ${c.extension ? `<div class="ts-text good">NEW DEAL AGREED: ${c.extension.years} SEASON${c.extension.years === 1 ? '' : 'S'} FROM SEASON ${c.extension.start}, ${money(c.extension.perYear)} A SEASON${c.extension.incentive ? ` + ${money(c.extension.incentive)} INCENTIVE` : ''}.</div>` : ''}
+      ${
+        c.extension
+          ? c.extension.tag
+            ? `<div class="ts-text good">FRANCHISE TAG: ${money(c.extension.perYear)} FOR SEASON ${c.extension.start}, ALL GUARANTEED.</div>`
+            : `<div class="ts-text good">NEW DEAL AGREED: ${c.extension.years} SEASON${c.extension.years === 1 ? '' : 'S'} FROM SEASON ${c.extension.start}, ${money(c.extension.perYear)} A SEASON${c.extension.incentive ? ` + ${money(c.extension.incentive)} INCENTIVE` : ''}.</div>`
+          : ''
+      }
+      ${c.demand ? '<div class="ts-text warn">AFTER HIS BIG SEASON HE WANTS A NEW DEAL. A NEW DEAL REPLACES THE REST OF HIS CURRENT ONE.</div>' : ''}
       ${c.status && !c.extension ? `<div class="ts-text">TALKS: ${esc(c.status)}.</div>` : ''}
       ${c.negotiable ? '<button type="button" class="ts-negotiate" data-act="negotiate">NEGOTIATE &gt;</button>' : ''}
+      ${
+        c.tag
+          ? c.tag.ok
+            ? `<button type="button" class="ts-tag${tagConfirm ? ' confirm' : ''}" data-act="tag">${tagConfirm ? `TAP AGAIN: TAG FOR ${money(c.tag.price)}` : `FRANCHISE TAG (${money(c.tag.price)}, 1 SEASON)`}</button>`
+            : `<div class="ts-text">FRANCHISE TAG (${money(c.tag.price)}): ${esc(c.tag.reason)}.</div>`
+          : ''
+      }
     </div>
     <div class="ts-section">
       <div class="ts-h">IF RELEASED NOW</div>
@@ -210,7 +226,7 @@ function contractHtml(c: ContractView | null, confirm: boolean): string {
     </div>`;
 }
 
-function profileHtml(r: RosterRow, tab: Tab, backLabel: string, stats?: PlayerStatsInfo, contract?: { view: ContractView | null; confirm: boolean }): string {
+function profileHtml(r: RosterRow, tab: Tab, backLabel: string, stats?: PlayerStatsInfo, contract?: { view: ContractView | null; confirm: boolean; tagConfirm?: boolean }): string {
   const p = r.player;
   const ca = currentAbility(p);
   const persona = playerPersonality(p);
@@ -267,7 +283,7 @@ function profileHtml(r: RosterRow, tab: Tab, backLabel: string, stats?: PlayerSt
         ${stats ? `<button type="button" role="tab" data-tab="stats" class="${tab === 'stats' ? 'on' : ''}">STATS</button>` : ''}
         ${contract ? `<button type="button" role="tab" data-tab="contract" class="${tab === 'contract' ? 'on' : ''}">CONTRACT</button>` : ''}
       </div>
-      <div class="ts-tabbody">${tab === 'contract' && contract ? contractHtml(contract.view, contract.confirm) : tab === 'stats' && stats ? statsHtml(p, stats) : tab === 'ratings' ? ratings : overview}</div>
+      <div class="ts-tabbody">${tab === 'contract' && contract ? contractHtml(contract.view, contract.confirm, contract.tagConfirm) : tab === 'stats' && stats ? statsHtml(p, stats) : tab === 'ratings' ? ratings : overview}</div>
     </div>`;
 }
 
@@ -279,6 +295,9 @@ export function openTeamScreen(o: TeamScreenOptions) {
   let player: RosterRow | null = null;
   /** 6a: RELEASE was tapped once (the next tap releases). */
   let confirm = false;
+  /** 6b-3: FRANCHISE TAG was tapped once. */
+  let tagConfirm = false;
+  let keepScroll = false;
   const findRow = (id: number) => o.roster.find((r) => r.player.id === id) ?? o.practice.find((r) => r.player.id === id) ?? null;
   if (o.startPlayerId !== undefined) {
     player = o.roster.find((r) => r.player.id === o.startPlayerId) ?? null;
@@ -308,10 +327,11 @@ export function openTeamScreen(o: TeamScreenOptions) {
     el.querySelectorAll<HTMLButtonElement>('.ts-nav').forEach((b) => b.classList.toggle('on', b.dataset.view === view && !player));
     if (player) {
       const backLabel = o.startPlayerId !== undefined ? 'BACK' : view === 'roster' ? 'ROSTER' : view === 'cap' ? 'CAP' : 'PRACTICE SQUAD';
-      const contract = o.finance ? { view: o.finance.contract(player.player.id), confirm } : undefined;
+      const contract = o.finance ? { view: o.finance.contract(player.player.id), confirm, tagConfirm } : undefined;
       const top = main.scrollTop;
       main.innerHTML = profileHtml(player, tab, backLabel, o.statsFor?.(player.player.id), contract);
-      main.scrollTop = confirm ? top : 0;
+      main.scrollTop = confirm || tagConfirm || keepScroll ? top : 0;
+      keepScroll = false;
       return;
     }
     if (view === 'cap' && o.finance) {
@@ -334,6 +354,7 @@ export function openTeamScreen(o: TeamScreenOptions) {
   };
   const back = () => {
     confirm = false;
+    tagConfirm = false;
     if (player && o.startPlayerId === undefined) {
       player = null;
       render();
@@ -382,6 +403,18 @@ export function openTeamScreen(o: TeamScreenOptions) {
       return;
     }
     const act = t.closest<HTMLElement>('[data-act]')?.dataset.act;
+    if (act === 'tag' && player && o.finance?.onTag) {
+      if (!tagConfirm) {
+        tagConfirm = true;
+        render();
+        return;
+      }
+      tagConfirm = false;
+      keepScroll = true;
+      o.finance.onTag(player.player.id);
+      render();
+      return;
+    }
     if (act === 'negotiate' && player && o.finance?.onNegotiate) {
       o.finance.onNegotiate(player.player.id);
       return;

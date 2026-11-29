@@ -9,7 +9,8 @@
 import { currentAbility, type Player } from '../players/player';
 import type { Position } from '../players/positions';
 import type { PlayerLine, StatKey } from '../league/playerStats';
-import { minSalary, type Contract } from './contracts';
+import { capFor, capHit, capSheet, isActive, lastYear, marketValue, minSalary, yearsLeft, type Contract } from './contracts';
+import type { League } from '../league/league';
 import { priorities, type Ask, type Offer } from './agents';
 
 export type RoleId = 'star' | 'starter' | 'rotation' | 'prospect';
@@ -146,4 +147,83 @@ export function isTalk(v: unknown): v is Talk {
 /** Money steps on the sheet: finer for cheap deals. */
 export function moneyStep(v: number): number {
   return v < 2000 ? 100 : v < 10_000 ? 250 : 500;
+}
+
+/** 6b-3 tuning: the franchise tag and demands after big seasons. */
+export const TAG = {
+  /** The tag pays the average of the top this-many cap hits at his position... */
+  topN: 5,
+  /** ...or this much of his own cap hit, whichever is more. */
+  ownRatio: 1.2,
+  /** A demand: average game rating at least this, and his market value at least this many times his cap hit. */
+  demandForm: 7.5,
+  demandUnderpaid: 1.4,
+};
+
+/** The franchise tag for a deal starting in `year + 1`: one season, all guaranteed ($K). */
+export function tagPrice(league: League, p: Player, year: number): number {
+  const hits = league.players
+    .filter((q) => q.position === p.position && q.contract && isActive(q.contract, year))
+    .map((q) => capHit(q.contract!, year))
+    .sort((a, b) => b - a)
+    .slice(0, TAG.topN);
+  const top = hits.length ? hits.reduce((a, b) => a + b, 0) / hits.length : 0;
+  const growth = capFor(year + 1) / capFor(year);
+  const own = p.contract ? capHit(p.contract, year) * TAG.ownRatio : 0;
+  return Math.max(minSalary(year + 1), Math.round((Math.max(top * growth, own)) / 100) * 100);
+}
+
+export type TagCheck = { ok: true; price: number } | { ok: false; price: number; reason: string };
+
+/** Can this team tag him now (the re-sign window, his last season, one tag a season, room next season)? */
+export function canTag(league: League, teamId: number, p: Player, year: number): TagCheck {
+  const price = tagPrice(league, p, year);
+  const t = league.teams[teamId];
+  if (!p.contract || yearsLeft(p.contract, year) !== 1 || p.extension) return { ok: false, price, reason: 'ONLY FOR A PLAYER IN HIS LAST SEASON' };
+  if (t.tagYear === year) return { ok: false, price, reason: 'YOU HAVE ALREADY USED THIS SEASON\'S TAG' };
+  const sheet = capSheet(league, teamId, year);
+  if (sheet.nextCap - sheet.nextCommitted < price) return { ok: false, price, reason: `NOT ENOUGH CAP ROOM IN SEASON ${year + 1}` };
+  return { ok: true, price };
+}
+
+/** Tags him: a one-season deal starting next season, all of it guaranteed. Changes the league in place. */
+export function applyTag(league: League, teamId: number, p: Player, year: number): void {
+  const price = tagPrice(league, p, year);
+  p.extension = { signed: year + 1, years: 1, salary: price, bonus: 0, guaranteed: price };
+  p.tagged = year + 1;
+  league.teams[teamId].tagYear = year;
+  if (league.talks) delete league.talks[p.id];
+}
+
+/**
+ * Players who want a new deal after a big season: under contract beyond this season, an average game
+ * rating of TAG.demandForm or better, and paid well under their value now.
+ */
+export function bigSeasonDemands(league: League, teamId: number, year: number, form: ReadonlyMap<number, number>): number[] {
+  return league.teams[teamId].roster.filter((id) => {
+    const p = league.players[id];
+    const c = p.contract;
+    if (!c || yearsLeft(c, year) < 2 || p.extension) return false;
+    return (form.get(id) ?? 0) >= TAG.demandForm && marketValue(p, year + 1) >= capHit(c, year + 1) * TAG.demandUnderpaid;
+  });
+}
+
+/**
+ * A new deal replaces the rest of his current one (after a demand): the old contract now ends this
+ * season, and its signing bonus not yet counted lands on next season's cap as dead money.
+ * Returns that dead money ($K).
+ */
+export function cutShort(league: League, teamId: number, p: Player, year: number): number {
+  const c = p.contract;
+  if (!c || lastYear(c) <= year) return 0;
+  const left = lastYear(c) - year;
+  const bonusLeft = Math.round(c.bonus / c.years) * left;
+  c.bonus -= bonusLeft;
+  c.years = year - c.signed + 1;
+  c.guaranteed = Math.min(c.guaranteed, c.salary * c.years);
+  // Keep this season's cap hit as it was: the bonus share already counted per season stays.
+  c.bonus = Math.round(c.bonus);
+  const t = league.teams[teamId];
+  if (bonusLeft > 0) t.dead = [...(t.dead ?? []), { year: year + 1, amount: bonusLeft, playerId: p.id }];
+  return bonusLeft;
 }

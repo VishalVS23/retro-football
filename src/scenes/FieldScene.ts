@@ -196,7 +196,7 @@ import { closeContractSheet, openContractSheet, type SheetResult } from '../ui/c
 import { canRelease, capFor, capHit, capSheet, yearsLeft, ensureContracts, fillRosters, money, releasePlayer, startContractYear } from '../finance/contracts';
 import { capView, contractView } from '../finance/capView';
 import { AGENCIES, agencyOf, askingPrice, mainPriority, PRIORITY_WORDS, ratedGames, respond, seasonForm, STYLE_WORDS, wouldStart, type Ask } from '../finance/agents';
-import { contractFromOffer, expectedRange, expectedRole, incentiveChance, MILESTONES, milestoneValue, ROLE_NAMES, termsWorth, type OfferContext, type SheetOffer, type Talk } from '../finance/negotiation';
+import { applyTag, bigSeasonDemands, canTag, contractFromOffer, cutShort, expectedRange, expectedRole, incentiveChance, MILESTONES, milestoneValue, ROLE_NAMES, termsWorth, type OfferContext, type SheetOffer, type Talk } from '../finance/negotiation';
 
 /** 6b: a finished season's numbers that contracts look at (form, records, stats, games). */
 interface LastSeason {
@@ -2718,7 +2718,7 @@ export class FieldScene extends Phaser.Scene {
       ...(startView && { startView }),
       finance: {
         cap: () => capView(l, t.id, year, mine),
-        contract: (id) => contractView(l, t.id, id, year, mine, this.asker(year + 1)),
+        contract: (id) => contractView(l, t.id, id, year, mine, this.asker(year + 1), !!this.season && seasonDone(this.season)),
         onRelease: (id) => {
           if (!mine || !canRelease(l, t.id, id).ok) return;
           releasePlayer(l, t.id, id, year);
@@ -2727,7 +2727,16 @@ export class FieldScene extends Phaser.Scene {
           this.applyTeams();
           this.openTeamOf(teamId, undefined, fromSeason, 'cap');
         },
-        ...(mine && { onNegotiate: (id: number) => this.openNegotiation(id, teamId) }),
+        ...(mine && {
+          onNegotiate: (id: number) => this.openNegotiation(id, teamId),
+          // 6b-3: the franchise tag (re-sign window only; checked again here).
+          onTag: (id: number) => {
+            const p = l.players[id];
+            if (!this.season || !seasonDone(this.season) || !canTag(l, t.id, p, year).ok) return;
+            applyTag(l, t.id, p, year);
+            void setLeague(l);
+          },
+        }),
       },
     });
   }
@@ -2773,6 +2782,9 @@ export class FieldScene extends Phaser.Scene {
     const yrs = (n: number) => `${n} SEASON${n === 1 ? '' : 'S'}`;
     let out: SheetResult;
     if (r.kind === 'accept') {
+      // 6b-3: a deal after a demand replaces the rest of his current one.
+      if (p.contract && yearsLeft(p.contract, year) > 1) cutShort(l, teamId, p, year);
+      delete p.demand;
       p.extension = contractFromOffer(offer, year + 1, MILESTONES[p.position]);
       p.promise = { role: offer.role, year: year + 1 };
       talk.last = 'SIGNED';
@@ -2836,6 +2848,32 @@ export class FieldScene extends Phaser.Scene {
       },
       onClose: () => refreshTeamScreen(),
     });
+  }
+
+  /** 6b-3: at the end of the season: your underpaid stars ask for new deals (inbox), and the re-sign window opens. */
+  private seasonEndDemands(week: number) {
+    const l = this.league!;
+    const me = l.userTeamId;
+    const s = this.season!;
+    if (me === null) return;
+    const form = seasonForm(this.leagueStats.boxes);
+    const ids = bigSeasonDemands(l, me, s.year, form);
+    for (const id of ids) {
+      const p = l.players[id];
+      p.demand = s.year;
+      const name = `${p.firstName[0]}. ${p.lastName}`.toUpperCase();
+      this.news = contractReply(this.news, s.year, week, `${name} WANTS A NEW DEAL`, [
+        `After a big season (average game rating ${(form.get(id) ?? 0).toFixed(1)}), {p:${id}}'s agent says he's worth far more than the ${money(capHit(p.contract!, s.year + 1))} he's due next season.`,
+        'You can NEGOTIATE with him now (his CONTRACT tab on the TEAM screen). A new deal replaces the rest of his current one. Ignore it and nothing happens yet (moods come later).',
+      ]);
+    }
+    const expiring = l.teams[me].roster.filter((id) => yearsLeft(l.players[id].contract!, s.year) === 1).length;
+    if (expiring)
+      this.news = contractReply(this.news, s.year, week, 'THE RE-SIGN WINDOW IS OPEN', [
+        `${expiring} of your players are in the last season of their contracts. Re-sign them before you start the next season, or they leave.`,
+        'Use RE-SIGN PLAYERS on the season screen. You also have one FRANCHISE TAG: a one-season deal, all guaranteed, for one of them.',
+      ]);
+    void setLeague(l);
   }
 
   /** 6b-2: after a week, agents answer the offers you sent in the season (inbox messages). */
@@ -3324,6 +3362,8 @@ export class FieldScene extends Phaser.Scene {
         this.news = weekNews(this.news, { season: next, teams: this.newsTeams(), boxes: this.leagueStats.boxes, player: (id) => l.players[id], userTeamId: l.userTeamId }, week, FieldScene.CONF_SHORT);
       // 6b-2: offers sent during the week get their answers.
       this.answerPendingOffers(week);
+      // 6b-3: the season just ended: players with a big season and a cheap deal ask for a new one.
+      if (seasonDone(next) && !seasonDone(s)) this.seasonEndDemands(week);
       void setSeason(next, this.leagueStats, this.news);
       this.openSeason(week);
     } finally {

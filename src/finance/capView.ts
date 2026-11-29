@@ -2,6 +2,7 @@
  * What the CAP view and the CONTRACT tab show (Stage 6a). Pure logic.
  */
 import { fullName, type Player } from '../players/player';
+import { canTag, type TagCheck } from './negotiation';
 import { AGENCIES, agencyOf, mainPriority, PRIORITY_WORDS, STYLE_WORDS, type Ask } from './agents';
 import type { Position } from '../players/positions';
 import type { League } from '../league/league';
@@ -30,6 +31,7 @@ export interface CapView {
 
 /** 6b-2: where a player in his last season stands with you. */
 export function talkStatus(league: League, p: Player, year: number): string {
+  if (p.extension && p.tagged === p.extension.signed) return 'FRANCHISE TAG';
   if (p.extension) return `SIGNED: ${p.extension.years} YR${p.extension.years === 1 ? '' : 'S'} FROM SEASON ${p.extension.signed}`;
   const t = league.talks?.[p.id];
   if (t && t.year === year) {
@@ -95,7 +97,11 @@ export interface ContractView {
   negotiable: boolean;
   /** 6b-2: where talks stand (your players in their last season), and a new deal already agreed. */
   status: string | null;
-  extension: { years: number; perYear: number; start: number; incentive: number } | null;
+  extension: { years: number; perYear: number; start: number; incentive: number; tag: boolean } | null;
+  /** 6b-3 (your team, the re-sign window): the franchise tag for him. */
+  tag: TagCheck | null;
+  /** 6b-3: he asked for a new deal after a big season (you can negotiate in the re-sign window). */
+  demand: boolean;
 }
 
 export function contractView(
@@ -105,10 +111,14 @@ export function contractView(
   year: number,
   releaseAllowed: boolean,
   askFor?: (p: Player, teamId: number) => Ask,
+  /** 6b-3: the re-sign window is open (the season is over). */
+  window = false,
 ): ContractView | null {
   const p = league.players[playerId];
   const c = p?.contract;
   if (!c) return null;
+  const demand = releaseAllowed && window && p.demand === year && !p.extension;
+  const last = yearsLeft(c, year) === 1;
   const rows = contractYears(c, year);
   const dead = deadIfCut(c, year);
   return {
@@ -127,10 +137,14 @@ export function contractView(
     agent: AGENCIES[agencyOf(p)].name,
     agentStyle: STYLE_WORDS[AGENCIES[agencyOf(p)].style],
     priority: PRIORITY_WORDS[mainPriority(p)],
-    ask: askFor && yearsLeft(c, year) === 1 && !p.extension ? askFor(p, teamId) : null,
+    ask: askFor && (last || demand) && !p.extension ? askFor(p, teamId) : null,
     negotiable:
-      releaseAllowed && yearsLeft(c, year) === 1 && !p.extension && !league.teams[teamId].practice.includes(playerId) && !(league.talks?.[playerId]?.year === year && league.talks[playerId].walked),
-    status: releaseAllowed && yearsLeft(c, year) === 1 ? talkStatus(league, p, year) : null,
-    extension: p.extension ? { years: p.extension.years, perYear: capHit(p.extension, p.extension.signed), start: p.extension.signed, incentive: p.extension.incentive?.amount ?? 0 } : null,
+      releaseAllowed && (last || demand) && !p.extension && !league.teams[teamId].practice.includes(playerId) && !(league.talks?.[playerId]?.year === year && league.talks[playerId].walked),
+    status: releaseAllowed && (last || demand) ? talkStatus(league, p, year) : null,
+    extension: p.extension
+      ? { years: p.extension.years, perYear: capHit(p.extension, p.extension.signed), start: p.extension.signed, incentive: p.extension.incentive?.amount ?? 0, tag: p.tagged === p.extension.signed }
+      : null,
+    tag: releaseAllowed && window && last && !p.extension && !league.teams[teamId].practice.includes(playerId) ? canTag(league, teamId, p, year) : null,
+    demand,
   };
 }

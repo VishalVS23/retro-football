@@ -25,6 +25,8 @@ export interface Team extends TeamDef {
   practice: number[];
   /** 6a: money left on the cap by released players. */
   dead?: DeadMoney[];
+  /** 6b-3: the last season this team used its franchise tag. */
+  tagYear?: number;
 }
 
 export interface League {

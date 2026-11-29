@@ -32,6 +32,10 @@ export interface Player {
   extension?: Contract;
   /** 6b-2: the role he was promised when he signed (morale checks it in Stage 9). */
   promise?: { role: 'star' | 'starter' | 'rotation' | 'prospect'; year: number };
+  /** 6b-3: the season he plays on a franchise tag. */
+  tagged?: number;
+  /** 6b-3: the season after which he asked for a new deal (a big season, underpaid). */
+  demand?: number;
 }
 
 export const clampAttr = (v: number) => Math.min(ATTR_MAX, Math.max(ATTR_MIN, Math.round(v)));
