@@ -14,6 +14,7 @@ import { ATTRIBUTE_KEYS, HIDDEN, type Attributes, type Hidden } from '../players
 import { TEAM_DEFS, type TeamDef } from './teams';
 import { isContract, type DeadMoney } from '../finance/contracts';
 import { isTalk, type Talk } from '../finance/negotiation';
+import { sanitizeFa, type FreeAgency, type TeamPlan } from '../finance/freeAgency';
 
 export interface Team extends TeamDef {
   id: number;
@@ -27,6 +28,8 @@ export interface Team extends TeamDef {
   dead?: DeadMoney[];
   /** 6b-3: the last season this team used its franchise tag. */
   tagYear?: number;
+  /** 6c: the plan for the coming season (set when free agency opens). */
+  plan?: TeamPlan;
 }
 
 export interface League {
@@ -39,6 +42,8 @@ export interface League {
   freeAgents?: number[];
   /** 6b-2: contract talks this season, by player id (cleared at each new season). */
   talks?: Record<number, Talk>;
+  /** 6c: free agency in progress (or the last one, once over). */
+  fa?: FreeAgency;
 }
 
 /** League generation tuning (not on-field feel, so it lives here rather than in feel.ts). */
@@ -258,6 +263,12 @@ export function sanitizeLeague(raw: unknown): League | null {
   for (const t of l.teams) {
     if (t.dead !== undefined && !(Array.isArray(t.dead) && t.dead.every((d) => d && typeof d.year === 'number' && typeof d.amount === 'number' && Number.isFinite(d.amount) && (d.kind === undefined || d.kind === 'incentive')))) t.dead = [];
   }
+  if (l.fa !== undefined) {
+    const fa = sanitizeFa(l.fa, n, l.teams.length);
+    if (fa) l.fa = fa;
+    else delete l.fa;
+  }
+  for (const t of l.teams) if (t.plan !== undefined && t.plan !== 'contend' && t.plan !== 'retool' && t.plan !== 'rebuild') delete t.plan;
   const user = l.userTeamId;
   if (!(user === null || (typeof user === 'number' && Number.isInteger(user) && user >= 0 && user < l.teams.length))) return null;
   return l as League;

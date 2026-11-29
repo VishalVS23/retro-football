@@ -36,6 +36,10 @@ export interface Player {
   tagged?: number;
   /** 6b-3: the season after which he asked for a new deal (a big season, underpaid). */
   demand?: number;
+  /** 6c: the first season he sat out with no team (a whole season unsigned = he retires). */
+  faSince?: number;
+  /** 6c: the season after which he retired (no team, not in the free-agent pool). */
+  retired?: number;
 }
 
 export const clampAttr = (v: number) => Math.min(ATTR_MAX, Math.max(ATTR_MIN, Math.round(v)));

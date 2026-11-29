@@ -194,6 +194,7 @@ import { closeChooseTeam, openChooseTeam } from '../ui/chooseTeam';
 import { closeTeamScreen, openTeamScreen, refreshTeamScreen } from '../ui/teamScreen';
 import { closeContractSheet, openContractSheet, type SheetResult } from '../ui/contractSheet';
 import { canRelease, capFor, capHit, capSheet, yearsLeft, ensureContracts, fillRosters, money, releasePlayer, startContractYear } from '../finance/contracts';
+import { finishFreeAgency, openFreeAgency, type FaContext } from '../finance/freeAgency';
 import { capView, contractView } from '../finance/capView';
 import { AGENCIES, agencyOf, askingPrice, mainPriority, PRIORITY_WORDS, ratedGames, respond, seasonForm, STYLE_WORDS, wouldStart, type Ask } from '../finance/agents';
 import { applyTag, bigSeasonDemands, canTag, contractFromOffer, cutShort, dealGrade, dealWarnings, expectedRange, expectedRole, incentiveChance, MILESTONES, milestoneValue, ROLE_NAMES, termsWorth, type OfferContext, type SheetOffer, type Talk } from '../finance/negotiation';
@@ -2959,6 +2960,10 @@ export class FieldScene extends Phaser.Scene {
     const l = this.league!;
     const me = l.userTeamId!;
     const ask = this.asker(year, last);
+    // 6c-1: free agency for the season just finished (no user offers yet: 6c-2 adds the screen).
+    const ctx: FaContext = { form: last.form, winPct: last.winPct, userTeamId: me };
+    const opened = openFreeAgency(l, this.saveSeed, year - 1, ctx);
+    finishFreeAgency(l, this.saveSeed, ctx);
     const done = startContractYear(l, this.saveSeed, year, {
       askFor: (p, teamId) => ask(p, teamId).perYear,
       userTeamId: me,
@@ -2973,7 +2978,7 @@ export class FieldScene extends Phaser.Scene {
     const tag = (id: number) => ({ id, text: `${l.players[id].position}, ${hit(id) || 'free agent'}` });
     this.news = contractNews(this.news, year, {
       resigned: [...done[me].extended, ...done[me].resigned].map(tag),
-      left: done[me].left.map((id) => ({ id, text: l.players[id].position })),
+      left: [...opened.teams[me].left, ...done[me].left].map((id) => ({ id, text: l.players[id].position })),
       signed: signed.filter((s) => s.teamId === me).map((s) => tag(s.playerId)),
       cap: money(capFor(year)),
     });

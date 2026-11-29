@@ -248,6 +248,8 @@ export function releasePlayer(league: League, teamId: number, playerId: number, 
   t.practice = t.practice.filter((id) => id !== playerId);
   if (dead > 0) t.dead = [...(t.dead ?? []), { year, amount: dead, playerId }];
   delete p.contract;
+  // 6c: he hasn't sat out a whole season yet (that starts next season).
+  p.faSince = year + 1;
   league.freeAgents = [...(league.freeAgents ?? []).filter((id) => id !== playerId), playerId];
   return dead;
 }
@@ -366,6 +368,7 @@ export function startContractYear(league: League, seed: number, year: number, op
       // Your players re-sign only through the contract sheet: the rest leave.
       for (const p of due) {
         delete p.contract;
+        p.faSince = year;
         t.roster = t.roster.filter((id) => id !== p.id);
         league.freeAgents = [...(league.freeAgents ?? []).filter((id) => id !== p.id), p.id];
       }
@@ -385,6 +388,7 @@ export function startContractYear(league: League, seed: number, year: number, op
       const perYear = Math.max(min, Math.min(want, space - reserve));
       if (perYear < want * WALK_SHARE || (askFor && want > Math.max(min, market * MAX_OVERPAY))) {
         t.roster = t.roster.filter((id) => id !== p.id);
+        p.faSince = year;
         league.freeAgents = [...(league.freeAgents ?? []).filter((id) => id !== p.id), p.id];
         left.push(p.id);
         return;
@@ -426,6 +430,7 @@ export function fillRosters(league: League, seed: number, year: number, skipTeam
         const perYear = Math.max(min, Math.min(want, space - min * openAfter));
         if (perYear < want * WALK_SHARE || perYear > space) continue;
         p.contract = makeContract(rng, p, year, perYear);
+        delete p.faSince;
         t.roster = [...t.roster, p.id];
         league.freeAgents = league.freeAgents!.filter((id) => id !== p.id);
         signed.push({ teamId: t.id, playerId: p.id });
@@ -460,6 +465,7 @@ export function fillRosters(league: League, seed: number, year: number, skipTeam
         if (perYear < want * WALK_SHARE || perYear < min) continue;
         releasePlayer(league, t.id, worst.id, year);
         p.contract = makeContract(rng, p, year, perYear);
+        delete p.faSince;
         t.roster = [...t.roster, p.id];
         league.freeAgents = league.freeAgents!.filter((id) => id !== p.id);
         signed.push({ teamId: t.id, playerId: p.id });
