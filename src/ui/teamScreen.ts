@@ -22,7 +22,7 @@ import { money } from '../finance/contracts';
 import { GRADE_SHORT, GRADE_WORDS, type Grade } from '../finance/negotiation';
 
 export interface TeamScreenOptions {
-  team: { abbr: string; city: string; nickname: string; color: string };
+  team: { abbr: string; city: string; nickname: string; color: string; plan?: string };
   roster: RosterRow[];
   practice: RosterRow[];
   onClose: () => void;
@@ -342,7 +342,7 @@ export function openTeamScreen(o: TeamScreenOptions) {
   el.innerHTML = `
     <div class="ts-wrap" role="dialog" aria-label="Team">
       <nav class="ts-rail">
-        <div class="ts-team">${teamLogoHtml(o.team.abbr, o.team.color, 44)}<span>${esc(o.team.abbr)}</span></div>
+        <div class="ts-team">${teamLogoHtml(o.team.abbr, o.team.color, 44)}<span>${esc(o.team.abbr)}</span>${o.team.plan ? `<small class="ts-plan">${esc(o.team.plan)}</small>` : ''}</div>
         <button type="button" class="ts-nav" data-view="roster">ROSTER</button>
         <button type="button" class="ts-nav" data-view="practice">PRACTICE</button>
         ${o.finance ? '<button type="button" class="ts-nav" data-view="cap">CAP</button>' : ''}

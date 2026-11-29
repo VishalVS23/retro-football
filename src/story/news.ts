@@ -440,12 +440,12 @@ export function contractNews(
 ): NewsStore {
   if (!o.resigned.length && !o.left.length && !o.signed.length) return store;
   const list = (xs: { id: number; text: string }[]) => xs.map((x) => `{p:${x.id}} (${x.text})`).join(', ');
-  const body = [`The cap for season ${year} is ${o.cap}. Contracts that ran out were dealt with automatically (negotiations come later).`];
-  if (o.resigned.length) body.push(`RE-SIGNED: ${list(o.resigned)}.`);
-  if (o.left.length) body.push(`LEFT IN FREE AGENCY (no cap room to keep them): ${list(o.left)}.`);
+  const body = [`The cap for season ${year} is ${o.cap}.`];
+  if (o.resigned.length) body.push(`NEW DEALS STARTING NOW: ${list(o.resigned)}.`);
+  if (o.left.length) body.push(`LEFT: ${list(o.left)}.`);
   if (o.signed.length) body.push(`SIGNED TO FILL THE ROSTER: ${list(o.signed)}.`);
   body.push('See every contract on your TEAM screen under CAP.');
-  return add(store, [{ year, week: 0, kind: 'contracts', title: `CONTRACTS: ${o.resigned.length} RE-SIGNED, ${o.left.length} LEFT`, body, mine: true }]);
+  return add(store, [{ year, week: 0, kind: 'contracts', title: `CONTRACTS: SEASON ${year}`, body, mine: true }]);
 }
 
 /** 6b-2: an agent's answer to an in-season offer (one message, tokens allowed). */

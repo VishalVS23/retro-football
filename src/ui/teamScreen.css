@@ -60,6 +60,10 @@
   font-size: 10px;
   color: var(--ts-gold);
 }
+.ts-plan {
+  font-size: 6px;
+  color: var(--ts-dim);
+}
 .ts-nav,
 .ts-back {
   padding: 9px 6px;

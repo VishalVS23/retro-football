@@ -562,3 +562,108 @@
 .ss-note.warn {
   color: #ff7a7a;
 }
+
+/* 6c-2: free agency */
+.ss-fabar {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 2px dashed var(--ss-navy);
+}
+.ss-falist {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 6px;
+  max-width: 640px;
+}
+.ss-fa {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 46px 58px 40px 50px 72px;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 4px 6px;
+  font: inherit;
+  font-size: 8px;
+  text-align: left;
+  color: inherit;
+  background: var(--ss-card);
+  border: 2px solid var(--ss-navy);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.ss-fa.mine {
+  border-color: var(--ss-gold);
+}
+.ss-fa small {
+  display: block;
+  margin-top: 2px;
+  font-size: 7px;
+  color: var(--ss-dim);
+}
+.ss-faname {
+  font-size: 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ss-fastars {
+  color: var(--ss-gold);
+}
+.ss-faask {
+  text-align: right;
+}
+.ss-fagrade {
+  padding: 1px 3px;
+  border-radius: 2px;
+  text-align: center;
+  color: #0d1b2a;
+}
+.ss-fagrade.g-great {
+  background: #2fbf5a;
+}
+.ss-fagrade.g-good {
+  background: #9be37a;
+}
+.ss-fagrade.g-fair {
+  background: #ffd166;
+}
+.ss-fagrade.g-over {
+  background: #ff9f43;
+}
+.ss-fagrade.g-bad {
+  background: #e05252;
+}
+.ss-faint {
+  color: var(--ss-dim);
+  text-align: center;
+}
+.ss-famine {
+  text-align: right;
+  color: var(--ss-gold);
+}
+@media (max-width: 720px) {
+  .ss-fa {
+    grid-template-columns: 20px minmax(0, 1fr) 54px 36px 44px 62px;
+  }
+  .ss-fastars {
+    display: none;
+  }
+}
+
+/* 6c-2: one more rail button during free agency: the rail scrolls, and is tighter on short screens. */
+.ss-rail {
+  overflow-y: auto;
+  min-height: 0;
+}
+.ss-rail > * {
+  flex-shrink: 0;
+}
+@media (max-height: 420px) {
+  .ss-rail {
+    gap: 4px;
+  }
+  .ss-nav {
+    padding: 6px 6px;
+  }
+}

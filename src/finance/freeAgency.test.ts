@@ -111,6 +111,19 @@ describe('the market', () => {
     expect(events.some((e) => e.kind === 'wantsMore' && e.playerId === b.id) || !l.freeAgents!.includes(b.id)).toBe(true);
   });
 
+  it('an offer you can no longer afford is dropped, with a message', () => {
+    const l = league(8);
+    l.userTeamId = 0;
+    const ctx = ctxFor(l, 0);
+    openFreeAgency(l, 8, 1, ctx);
+    const fa = l.fa!;
+    const p = l.players[l.freeAgents![0]];
+    placeBid(fa, p.id, 0, { perYear: capFor(2) * 2, years: 1, guarantee: 0, role: 'starter', incentive: 0 });
+    const events = nextDay(l, 8, ctx);
+    expect(events).toContainEqual({ kind: 'noRoom', playerId: p.id });
+    expect((fa.bids[p.id] ?? []).some((b) => b.team === 0)).toBe(false);
+  });
+
   it('eight offseasons: rosters full enough, under the cap, the pool never piles up, no talent hoarding', () => {
     const seed = 9;
     const l = league(seed);

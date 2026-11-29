@@ -66,7 +66,51 @@ export interface SeasonScreenOptions {
     onRead: (id: number | 'all') => NewsStore;
     onTeam: (teamId: number) => void;
   };
+  /** 6c-2: free agency (after the season): its stage, the pool, and the buttons. */
+  fa?: FaScreen;
+  /** Open on this view (e.g. back to the free agents after an offer). */
+  startView?: 'fa';
 }
+
+/** 6c-2: one free agent in the list. */
+export interface FaRow {
+  id: number;
+  name: string;
+  pos: string;
+  age: number;
+  stars: number;
+  /** What he asks you, per season, and for how many seasons. */
+  ask: string;
+  years: number;
+  /** The assistant GM's grade of that ask (GRADE_SHORT) and its class key. */
+  grade: string;
+  gradeKey: string;
+  /** Teams with an offer out (not yours). */
+  interest: number;
+  /** Your offer out, per season (null = none). */
+  mine: string | null;
+  /** The team he played for (abbr), if any. */
+  from: string | null;
+}
+export interface FaScreen {
+  phase: 'closed' | 'open' | 'over';
+  day: number;
+  days: number;
+  /** Your cap room next season after your offers out, offers out, and players signed with you so far. */
+  room: string;
+  offers: number;
+  signed: number;
+  rows: () => FaRow[];
+  onOpen: () => void;
+  onNextDay: () => void;
+  onPlayer: (id: number) => void;
+}
+
+/** 6c-2: the free agents view's filter (kept while the screen reopens). */
+let faPos = 'ALL';
+const FA_POS = ['ALL', 'MINE', 'QB', 'RB', 'WR', 'TE', 'OL', 'DL', 'LB', 'CB', 'S', 'K/P'];
+/** Most rows shown at once (the best first). */
+const FA_SHOW = 80;
 
 /** 5c: one line of the record book: a stat's single-game and single-season records. */
 export interface RecordCell {
@@ -82,7 +126,7 @@ export interface SeasonStatsData {
   teams: TeamTotals[];
 }
 
-type View = 'season' | 'inbox' | 'standings' | 'schedule' | 'stats' | 'playoffs';
+type View = 'season' | 'inbox' | 'standings' | 'schedule' | 'stats' | 'playoffs' | 'fa';
 type TeamSort = 'pf' | 'pa' | 'yds' | 'alw' | 'to' | 'sck';
 function per(total: number, games: number) {
   return games ? total / games : 0;
@@ -117,7 +161,7 @@ const pctText = (p: number) => (p >= 1 ? '1.000' : p.toFixed(3).replace(/^0/, ''
 
 export function openSeasonScreen(o: SeasonScreenOptions) {
   closeSeasonScreen();
-  let view: View = 'season';
+  let view: View = o.startView && o.fa?.phase === 'open' ? o.startView : 'season';
   let conf = o.teams[o.userTeamId].conference;
   let weekDetail: number | null = null;
   let busy = false;
@@ -163,6 +207,59 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
       ${byes.length && !roundOfWeek(week) ? `<div class="ss-note">BYE: ${byes.map((id) => esc(t(id).abbr)).join(' · ')}</div>` : ''}`;
   };
 
+  /** 6c-2: the offseason part of the champion card: the re-sign window, free agency, then the next season. */
+  const faCard = () => {
+    const fa = o.fa;
+    if (fa?.phase === 'open') {
+      const last = fa.day === fa.days;
+      return `
+          <div class="ss-fabar">
+            <div class="ss-card-title">FREE AGENCY · DAY ${fa.day} OF ${fa.days}</div>
+            <div class="ss-note">YOUR OFFERS OUT: ${fa.offers} · SIGNED WITH YOU: ${fa.signed} · CAP ROOM NEXT SEASON: ${esc(fa.room)}</div>
+            <div class="ss-note">PLAYERS DECIDE AT THE END OF EACH DAY. STARS TAKE LONGER; ASKS DROP A LITTLE EACH DAY.</div>
+            <div class="ss-btns"><button type="button" class="ss-btn sim" data-view="fa">FREE AGENTS</button><button type="button" class="ss-btn go" data-act="nextday">${last ? 'FINISH FREE AGENCY' : 'NEXT DAY'} &gt;</button></div>
+          </div>`;
+    }
+    if (fa?.phase === 'over')
+      return `
+          <div class="ss-note">FREE AGENCY IS OVER (SIGNED WITH YOU: ${fa.signed}). TEAMS FILL ANY GAPS WHEN THE SEASON STARTS.</div>
+          <div class="ss-btns"><button type="button" class="ss-btn go" data-act="next">START NEXT SEASON &gt;</button></div>`;
+    const unsigned = o.resign?.unsigned ?? 0;
+    return `
+          ${unsigned ? `<div class="ss-note warn">${unsigned} EXPIRING CONTRACT${unsigned === 1 ? '' : 'S'} NOT SIGNED: THEY JOIN THE FREE-AGENT POOL WHEN FREE AGENCY OPENS.</div>` : ''}
+          <div class="ss-btns">${o.resign ? '<button type="button" class="ss-btn sim" data-act="resign">RE-SIGN PLAYERS</button>' : ''}<button type="button" class="ss-btn go" data-act="${fa ? 'openfa' : 'next'}">${fa ? 'OPEN FREE AGENCY' : 'START NEXT SEASON'} &gt;</button></div>`;
+  };
+
+  /** 6c-2: the free agents: best first, filters by position (or your offers), tap one to make an offer. */
+  const faView = () => {
+    const fa = o.fa!;
+    const all = fa.rows();
+    const list = all.filter((r) => faPos === 'ALL' || (faPos === 'MINE' ? r.mine !== null : faPos === 'K/P' ? r.pos === 'K' || r.pos === 'P' : r.pos === faPos));
+    const rows = list
+      .slice(0, FA_SHOW)
+      .map(
+        (r) => `<button type="button" class="ss-fa${r.mine ? ' mine' : ''}" data-fa="${r.id}">
+          <span class="ss-lpos">${esc(r.pos)}</span>
+          <span class="ss-faname">${esc(r.name)}<small>${r.age} · ${r.from ? `FROM ${esc(r.from)}` : 'NO TEAM'}</small></span>
+          <span class="ss-fastars">${starText(r.stars)}</span>
+          <span class="ss-faask">${esc(r.ask)}<small>${r.years} YR${r.years === 1 ? '' : 'S'}</small></span>
+          <span class="ss-fagrade g-${r.gradeKey}">${esc(r.grade)}</span>
+          <span class="ss-faint">${r.interest ? `${r.interest} TEAM${r.interest === 1 ? '' : 'S'}` : '-'}</span>
+          <span class="ss-famine">${r.mine ? `YOU ${esc(r.mine)}` : 'OFFER &gt;'}</span>
+        </button>`,
+      )
+      .join('');
+    const more = list.length > FA_SHOW ? `<div class="ss-note">THE BEST ${FA_SHOW} OF ${list.length} SHOWN. PICK A POSITION TO SEE MORE.</div>` : '';
+    return `
+      <div class="ss-head">
+        <div class="ss-title">FREE AGENTS · DAY ${fa.day} OF ${fa.days} · ROOM ${esc(fa.room)}</div>
+      </div>
+      <div class="ss-cats">${FA_POS.map((p) => `<button type="button" class="ss-chip${faPos === p ? ' on' : ''}" data-fapos="${p}">${p === 'MINE' ? 'YOUR OFFERS' : p}</button>`).join('')}</div>
+      <div class="ss-note">ASK = WHAT HE WANTS FROM YOU A SEASON. TEAMS = OTHER TEAMS WITH AN OFFER OUT (YOU DON'T SEE HOW MUCH).</div>
+      <div class="ss-falist">${rows || '<div class="ss-note">NOBODY HERE.</div>'}</div>${more}
+      <div class="ss-btns"><button type="button" class="ss-btn go" data-act="nextday">${fa.day === fa.days ? 'FINISH FREE AGENCY' : 'NEXT DAY'} &gt;</button></div>`;
+  };
+
   const seasonView = () => {
     let card: string;
     const round = roundOfWeek(s.week);
@@ -178,8 +275,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
           <div class="ss-big">${logo(champ.champion, 48)}<span>${esc(t(champ.champion).city.toUpperCase())} ${esc(t(champ.champion).nickname.toUpperCase())}</span></div>
           <div class="ss-note">BEAT ${esc(t(champ.runnerUp).abbr)} ${w}-${l}${champ.game.ot ? ' (OT)' : ''} IN THE CHAMPIONSHIP</div>
           <div class="ss-note">YOUR SEASON: ${esc(t(me).abbr)} ${rec(me)} · ${resultWords(playoffResult(s, me))}</div>
-          ${o.resign?.unsigned ? `<div class="ss-note warn">${o.resign.unsigned} EXPIRING CONTRACT${o.resign.unsigned === 1 ? '' : 'S'} NOT SIGNED: THEY LEAVE WHEN THE NEXT SEASON STARTS.</div>` : ''}
-          <div class="ss-btns">${o.resign ? '<button type="button" class="ss-btn sim" data-act="resign">RE-SIGN PLAYERS</button>' : ''}<button type="button" class="ss-btn go" data-act="next">START NEXT SEASON &gt;</button></div>
+          ${faCard()}
         </div>`;
     } else if (round && !teamGame(s, me)) {
       // 4e: playoffs, and we're not playing this round (a bye as a top-2 seed, knocked out, or missed).
@@ -445,6 +541,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
         <button type="button" class="ss-nav" data-view="schedule">SCHEDULE</button>
         <button type="button" class="ss-nav" data-view="playoffs">PLAYOFFS</button>
         ${o.stats ? '<button type="button" class="ss-nav" data-view="stats">STATS</button>' : ''}
+        ${o.fa?.phase === 'open' ? '<button type="button" class="ss-nav" data-view="fa">FREE AGENTS</button>' : ''}
         <button type="button" class="ss-nav" data-act="team">TEAM</button>
       </nav>
       <main class="ss-main"></main>
@@ -458,7 +555,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
       badge.textContent = n ? String(n) : '';
       badge.hidden = !n;
     }
-    main.innerHTML = view === 'inbox' ? inboxView() : view === 'season' ? seasonView() : view === 'standings' ? standingsView() : view === 'stats' ? statsView() : view === 'playoffs' ? playoffsView() : scheduleView();
+    main.innerHTML = view === 'inbox' ? inboxView() : view === 'season' ? seasonView() : view === 'standings' ? standingsView() : view === 'stats' ? statsView() : view === 'playoffs' ? playoffsView() : view === 'fa' ? faView() : scheduleView();
     main.querySelectorAll<HTMLButtonElement>('.ss-btn').forEach((b) => (b.disabled = busy));
   };
   const act = (a: string | undefined) => {
@@ -469,6 +566,8 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
     if (a === 'next') o.onNextSeason();
     if (a === 'team') o.onTeam();
     if (a === 'resign') o.resign?.onOpen();
+    if (a === 'openfa') o.fa?.onOpen();
+    if (a === 'nextday') o.fa?.onNextDay();
   };
   el.addEventListener('click', (e) => {
     const target = e.target as HTMLElement;
@@ -513,6 +612,17 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
       const k = sortBtn.dataset.sort as TeamSort;
       sortFlip = k === teamSort ? !sortFlip : false;
       teamSort = k;
+      render();
+      return;
+    }
+    const faBtn = target.closest<HTMLElement>('[data-fa]');
+    if (faBtn) {
+      o.fa?.onPlayer(Number(faBtn.dataset.fa));
+      return;
+    }
+    const posBtn = target.closest<HTMLElement>('[data-fapos]');
+    if (posBtn) {
+      faPos = posBtn.dataset.fapos!;
       render();
       return;
     }
@@ -562,9 +672,9 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
   // No key reaches the game underneath while this is open.
   const onKey = (e: KeyboardEvent) => {
     if ((e.target as HTMLElement | null)?.closest?.('input, select, textarea')) return; // ⚙ panel
-    if (document.getElementById('team-screen') || document.getElementById('box-score')) return; // a screen on top handles its own keys
+    if (document.getElementById('team-screen') || document.getElementById('box-score') || document.getElementById('contract-sheet')) return; // a screen on top handles its own keys
     e.stopImmediatePropagation();
-    if (e.type === 'keydown' && e.key === 'Enter' && view === 'season') {
+    if (e.type === 'keydown' && e.key === 'Enter' && (view === 'season' || view === 'fa')) {
       e.preventDefault();
       act(main.querySelector<HTMLElement>('.ss-btn.go')?.dataset.act);
     }

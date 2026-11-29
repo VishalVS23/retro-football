@@ -106,7 +106,9 @@ export interface FaContext {
 export type FaEvent =
   | { kind: 'signed'; playerId: number; teamId: number; perYear: number; years: number; mine: boolean; userBid: boolean }
   | { kind: 'wantsMore'; playerId: number; perYear: number }
-  | { kind: 'waiting'; playerId: number; offers: number };
+  | { kind: 'waiting'; playerId: number; offers: number }
+  /** Your bid was dropped: your roster is full or it no longer fits under next season's cap. */
+  | { kind: 'noRoom'; playerId: number };
 
 export const isOver = (fa: FreeAgency) => fa.day > FA.days;
 
@@ -183,7 +185,8 @@ export function roleOn(league: League, teamId: number, p: Player): RoleId {
 /** How a bid looks to him: worth / what he asks that team (1 = exactly his ask). */
 export function bidRatio(league: League, fa: FreeAgency, ctx: FaContext, p: Player, bid: Bid): number {
   const ask = askFor(league, fa, ctx, p, bid.team);
-  const terms = termsWorth(p, bid, { expected: roleOn(league, bid.team, p), chance: ctx.chance?.(p) ?? 0 });
+  // The incentive chance is only worked out when there's an incentive (it reads a season of box scores).
+  const terms = termsWorth(p, bid, { expected: roleOn(league, bid.team, p), chance: bid.incentive > 0 ? (ctx.chance?.(p) ?? 0) : 0 });
   return (offerWorth(bid, ask) * terms.ratio + terms.extra) / Math.max(1, ask.perYear);
 }
 
@@ -395,14 +398,16 @@ export function nextDay(league: League, seed: number, ctx: FaContext): FaEvent[]
     // Teams that filled up or ran out of room since bidding drop out.
     const able = ranked.filter(({ b }) => league.teams[b.team].roster.length < ACTIVE_MAX && spaceIn(league, b.team, next) >= b.perYear);
     const best = able[0];
+    const userDropped = userBid && !able.some(({ b }) => b.team === ctx.userTeamId);
+    if (userDropped) events.push({ kind: 'noRoom', playerId: id });
     if (best && best.ratio >= bar && decide) {
       const s = sign(league, fa, p, best.b, ctx.userTeamId);
-      events.push({ kind: 'signed', playerId: id, teamId: s.teamId, perYear: s.perYear, years: s.years, mine: s.teamId === ctx.userTeamId, userBid });
+      events.push({ kind: 'signed', playerId: id, teamId: s.teamId, perYear: s.perYear, years: s.years, mine: s.teamId === ctx.userTeamId, userBid: userBid && !userDropped });
       continue;
     }
     fa.bids[id] = able.map((x) => x.b);
     if (!fa.bids[id].length) delete fa.bids[id];
-    if (userBid && ctx.userTeamId !== null) {
+    if (userBid && !userDropped && ctx.userTeamId !== null) {
       const mine = ranked.find((x) => x.b.team === ctx.userTeamId)!;
       if (mine.ratio < barOn(fa.day + 1)) {
         const ask = askFor(league, fa, ctx, p, ctx.userTeamId);

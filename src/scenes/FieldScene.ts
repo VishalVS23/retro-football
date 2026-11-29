@@ -194,7 +194,11 @@ import { closeChooseTeam, openChooseTeam } from '../ui/chooseTeam';
 import { closeTeamScreen, openTeamScreen, refreshTeamScreen } from '../ui/teamScreen';
 import { closeContractSheet, openContractSheet, type SheetResult } from '../ui/contractSheet';
 import { canRelease, capFor, capHit, capSheet, yearsLeft, ensureContracts, fillRosters, money, releasePlayer, startContractYear } from '../finance/contracts';
-import { finishFreeAgency, openFreeAgency, type FaContext } from '../finance/freeAgency';
+import { askFor, bidRoom, FA, PLAN_WORDS, finishFreeAgency, interest, isOver as faOver, nextDay, openFreeAgency, placeBid, roleOn, withdrawBid, type FaContext, type FaEvent } from '../finance/freeAgency';
+import { GRADE_SHORT } from '../finance/negotiation';
+import { stars as ratingStars } from '../players/display';
+import { ACTIVE_MAX } from '../players/positions';
+import type { FaRow, FaScreen } from '../ui/seasonScreen';
 import { capView, contractView } from '../finance/capView';
 import { AGENCIES, agencyOf, askingPrice, mainPriority, PRIORITY_WORDS, ratedGames, respond, seasonForm, STYLE_WORDS, wouldStart, type Ask } from '../finance/agents';
 import { applyTag, bigSeasonDemands, canTag, contractFromOffer, cutShort, dealGrade, dealWarnings, expectedRange, expectedRole, incentiveChance, MILESTONES, milestoneValue, ROLE_NAMES, termsWorth, type OfferContext, type SheetOffer, type Talk } from '../finance/negotiation';
@@ -2710,7 +2714,7 @@ export class FieldScene extends Phaser.Scene {
     const year = this.season?.year ?? 1;
     const mine = fromSeason && teamId === l.userTeamId;
     openTeamScreen({
-      team: { abbr: t.abbr, city: t.city, nickname: t.nickname, color: t.colors[0] },
+      team: { abbr: t.abbr, city: t.city, nickname: t.nickname, color: t.colors[0], ...(t.plan && { plan: PLAN_WORDS[t.plan] }) },
       roster: rosterRows(l, t.id),
       practice: practiceRows(l, t.id),
       onClose: () => {},
@@ -2962,7 +2966,8 @@ export class FieldScene extends Phaser.Scene {
     const ask = this.asker(year, last);
     // 6c-1: free agency for the season just finished (no user offers yet: 6c-2 adds the screen).
     const ctx: FaContext = { form: last.form, winPct: last.winPct, userTeamId: me };
-    const opened = openFreeAgency(l, this.saveSeed, year - 1, ctx);
+    // 6c-2: free agency normally ran on the season screen already; older saves (or a skipped one) run it now.
+    const opened = l.fa?.year === year - 1 ? null : openFreeAgency(l, this.saveSeed, year - 1, ctx);
     finishFreeAgency(l, this.saveSeed, ctx);
     const done = startContractYear(l, this.saveSeed, year, {
       askFor: (p, teamId) => ask(p, teamId).perYear,
@@ -2978,7 +2983,7 @@ export class FieldScene extends Phaser.Scene {
     const tag = (id: number) => ({ id, text: `${l.players[id].position}, ${hit(id) || 'free agent'}` });
     this.news = contractNews(this.news, year, {
       resigned: [...done[me].extended, ...done[me].resigned].map(tag),
-      left: [...opened.teams[me].left, ...done[me].left].map((id) => ({ id, text: l.players[id].position })),
+      left: [...(opened?.teams[me].left ?? []), ...done[me].left].map((id) => ({ id, text: l.players[id].position })),
       signed: signed.filter((s) => s.teamId === me).map((s) => tag(s.playerId)),
       cap: money(capFor(year)),
     });
@@ -3092,7 +3097,7 @@ export class FieldScene extends Phaser.Scene {
    * 4a: the season screen (the season's home): this week's game, standings, schedule. Closes
    * whatever was open; the field underneath waits. `resultsWeek` = show that week's scores.
    */
-  private openSeason(resultsWeek?: number) {
+  private openSeason(resultsWeek?: number, startView?: 'fa') {
     const l = this.league;
     const s = this.season;
     if (!l || l.userTeamId === null || !s) return;
@@ -3167,7 +3172,9 @@ export class FieldScene extends Phaser.Scene {
           }).length,
           onOpen: () => this.openTeamOf(me, undefined, true, 'cap'),
         },
+        fa: this.faScreen(),
       }),
+      ...(startView && { startView }),
       pastSeasons: this.leagueStats.seasons ?? [],
       stats: () => this.seasonStats(),
       onPlayer: (id) => {
@@ -3193,6 +3200,196 @@ export class FieldScene extends Phaser.Scene {
         },
         onTeam: (teamId) => this.openTeamOf(teamId, undefined, true),
       },
+    });
+  }
+
+  /** 6c-2: what free agency judges asks on: the season just finished (its form, win shares). */
+  private faCtx(): FaContext {
+    const l = this.league!;
+    const s = this.season!;
+    const rows = standingRows(s, l.teams);
+    const me = l.userTeamId;
+    return {
+      form: seasonForm(this.leagueStats.boxes),
+      winPct: l.teams.map((t) => {
+        const r = rows[t.id];
+        return r && r.w + r.l + r.t > 0 ? r.pct : 0.5;
+      }),
+      userTeamId: me,
+      chance: (p) => (me === null ? 0 : this.offerTerms(p, me).chance),
+    };
+  }
+
+  /** 6c-2: free agency on the season screen (the season is over). */
+  private faScreen(): FaScreen {
+    const l = this.league!;
+    const s = this.season!;
+    const me = l.userTeamId!;
+    const fa = l.fa?.year === s.year ? l.fa : null;
+    const phase = !fa ? 'closed' : faOver(fa) ? 'over' : 'open';
+    const mine = fa ? Object.values(fa.bids).filter((bids) => bids.some((b) => b.team === me)).length : 0;
+    return {
+      phase,
+      day: fa?.day ?? 1,
+      days: FA.days,
+      room: fa ? money(bidRoom(l, fa, me)) : '',
+      offers: mine,
+      signed: fa ? fa.signed.filter((x) => x.teamId === me).length : 0,
+      rows: () => this.faRows(),
+      onOpen: () => this.openFa(),
+      onNextDay: () => this.faNextDay(),
+      onPlayer: (id) => this.openFaSheet(id),
+    };
+  }
+
+  private faRows(): FaRow[] {
+    const l = this.league!;
+    const fa = l.fa!;
+    const me = l.userTeamId!;
+    const ctx = this.faCtx();
+    return (l.freeAgents ?? [])
+      .map((id) => l.players[id])
+      .sort((a, b) => currentAbility(b) - currentAbility(a) || a.id - b.id)
+      .map((p) => {
+        const ask = askFor(l, fa, ctx, p, me);
+        const g = dealGrade(p, ask.perYear, ask.years, fa.year + 1).grade;
+        const bid = fa.bids[p.id]?.find((b) => b.team === me);
+        const from = fa.lastTeam[p.id];
+        return {
+          id: p.id,
+          name: `${p.firstName[0]}. ${p.lastName}`.toUpperCase(),
+          pos: p.position,
+          age: p.age,
+          stars: ratingStars(currentAbility(p)),
+          ask: money(ask.perYear),
+          years: ask.years,
+          grade: GRADE_SHORT[g],
+          gradeKey: g,
+          interest: interest(fa, p.id, me),
+          mine: bid ? money(bid.perYear) : null,
+          from: from === undefined ? null : l.teams[from].abbr,
+        };
+      });
+  }
+
+  /** 6c-2: OPEN FREE AGENCY: AI teams re-sign some players, the rest (and your unsigned ones) join the pool. */
+  private openFa() {
+    const l = this.league!;
+    const s = this.season!;
+    const me = l.userTeamId!;
+    if (l.fa?.year === s.year) return;
+    const opened = openFreeAgency(l, this.saveSeed, s.year, this.faCtx());
+    const left = opened.teams[me].left;
+    const pool = l.freeAgents?.length ?? 0;
+    const body = [
+      `${pool} players are on the market. Over the next ${FA.days} days, teams make offers and players pick the one they like best (money, years, guarantees, the role, and also winning, a starting job and loyalty to their old team).`,
+      'Make offers from FREE AGENTS on the season screen. Each player decides at the end of a day (NEXT DAY), so you only hear back then. Stars take longer to decide, and everyone asks a little less each day.',
+    ];
+    if (left.length) body.push(`YOUR PLAYERS WHO JOINED THE POOL: ${left.map((id) => `{p:${id}} (${l.players[id].position})`).join(', ')}. You can still make them offers (they give their old team a loyalty discount).`);
+    if (opened.retired.length) body.push(`${opened.retired.length} players who sat out a whole season unsigned have retired.`);
+    this.news = contractReply(this.news, s.year, s.week, 'FREE AGENCY IS OPEN', body);
+    void setLeague(l);
+    void setNews(this.news);
+    this.openSeason(undefined, 'fa');
+  }
+
+  /** 6c-2: NEXT DAY: players decide; your answers and the day's big signings go to the inbox. */
+  private faNextDay() {
+    const l = this.league!;
+    const fa = l.fa;
+    if (!fa || faOver(fa)) return;
+    const day = fa.day;
+    const events = nextDay(l, this.saveSeed, this.faCtx());
+    this.news = this.faNews(day, events);
+    void setLeague(l);
+    void setNews(this.news);
+    this.openSeason();
+  }
+
+  private faNews(day: number, events: FaEvent[]): NewsStore {
+    const l = this.league!;
+    const s = this.season!;
+    const name = (id: number) => {
+      const p = l.players[id];
+      return `${p.firstName[0]}. ${p.lastName}`.toUpperCase();
+    };
+    const deal = (perYear: number, years: number) => `${years} season${years === 1 ? '' : 's'}, ${money(perYear)} a season`;
+    const signed = events.filter((e) => e.kind === 'signed') as Extract<FaEvent, { kind: 'signed' }>[];
+    const ours = signed.filter((e) => e.mine);
+    const lines: string[] = [];
+    for (const e of ours) lines.push(`SIGNED WITH YOU: {p:${e.playerId}} (${l.players[e.playerId].position}), ${deal(e.perYear, e.years)}, from season ${s.year + 1}.`);
+    for (const e of signed.filter((x) => x.userBid && !x.mine)) lines.push(`LOST: {p:${e.playerId}} chose {t:${e.teamId}} (${deal(e.perYear, e.years)}).`);
+    for (const e of events) {
+      if (e.kind === 'wantsMore') lines.push(`WANTS MORE: {p:${e.playerId}} says your offer isn't enough. He'd take about ${money(e.perYear)} a season from you. Your offer stays out unless you change it.`);
+      if (e.kind === 'waiting') lines.push(`STILL DECIDING: {p:${e.playerId}} is weighing ${e.offers} offer${e.offers === 1 ? '' : 's'}, yours included.`);
+      if (e.kind === 'noRoom') lines.push(`OFFER DROPPED: your offer to {p:${e.playerId}} no longer fits (roster full or not enough cap room next season).`);
+    }
+    const big = [...signed].sort((a, b) => b.perYear - a.perYear).slice(0, 6);
+    const body: string[] = [];
+    if (lines.length) body.push(...lines);
+    if (big.length) body.push(`AROUND THE LEAGUE (${signed.length} signed today): ${big.map((e) => `{p:${e.playerId}} to {t:${e.teamId}} (${l.players[e.playerId].position}, ${money(e.perYear)} x ${e.years})`).join('; ')}.`);
+    else body.push('Nobody signed today: players are waiting for better offers.');
+    const fa = l.fa!;
+    body.push(faOver(fa) ? `Free agency is over. ${l.freeAgents?.length ?? 0} players are still unsigned: teams fill any gaps when the season starts.` : `Day ${fa.day} of ${FA.days} is next.`);
+    const title = ours.length
+      ? `YOU SIGN ${ours.map((e) => name(e.playerId)).join(', ')}`
+      : big.length
+        ? `FREE AGENCY DAY ${day}: ${name(big[0].playerId)} TO ${l.teams[big[0].teamId].abbr}`
+        : `FREE AGENCY DAY ${day}: A QUIET DAY`;
+    return contractReply(this.news, s.year, s.week, title, body);
+  }
+
+  /** 6c-2: the contract sheet for a free agent (your offer is judged at the end of the day). */
+  private openFaSheet(playerId: number) {
+    const l = this.league!;
+    const fa = l.fa;
+    const me = l.userTeamId!;
+    if (!fa || faOver(fa) || !(l.freeAgents ?? []).includes(playerId)) return;
+    const p = l.players[playerId];
+    const ctx = this.faCtx();
+    const ask = askFor(l, fa, ctx, p, me);
+    const current = fa.bids[playerId]?.find((b) => b.team === me);
+    const room = () => bidRoom(l, fa, me) + (fa.bids[playerId]?.find((b) => b.team === me)?.perYear ?? 0);
+    const others = interest(fa, playerId, me);
+    const agency = AGENCIES[agencyOf(p)];
+    const year = fa.year;
+    const from = fa.lastTeam[playerId];
+    const teams = `${others ? `${others} OTHER TEAM${others === 1 ? '' : 'S'} HAVE MADE OFFERS.` : 'NO OTHER OFFERS YET.'}${from === me ? ' HE PLAYED FOR YOU: A LOYALTY DISCOUNT.' : ''}`;
+    openContractSheet({
+      title: 'FREE AGENT CONTRACT',
+      name: `${p.firstName} ${p.lastName}`,
+      pos: p.position,
+      age: p.age,
+      agent: agency.name,
+      agentStyle: STYLE_WORDS[agency.style],
+      priority: PRIORITY_WORDS[mainPriority(p)],
+      start: year + 1,
+      ask,
+      range: expectedRange(ask),
+      expected: roleOn(l, me, p),
+      milestone: MILESTONES[p.position].label,
+      advise: (offer) => ({ ...dealGrade(p, offer.perYear, offer.years, year + 1), warnings: dealWarnings(p, offer) }),
+      instant: false,
+      sendLabel: 'SEND OFFER (HE DECIDES AT THE END OF THE DAY)',
+      ...(current && { current: { years: current.years, perYear: current.perYear, guarantee: current.guarantee, role: current.role, incentive: current.incentive } }),
+      onWithdraw: () => {
+        withdrawBid(fa, playerId, me);
+        void setLeague(l);
+        return 'OFFER WITHDRAWN.';
+      },
+      status: current ? `YOUR OFFER IS OUT (${money(current.perYear)} A SEASON). ${teams}` : teams,
+      walked: false,
+      pending: false,
+      nextCap: capFor(year + 1),
+      nextCommitted: capFor(year + 1) - room(),
+      onSend: (offer) => {
+        if (offer.perYear > room()) return { kind: 'blocked', message: `NOT ENOUGH CAP ROOM IN SEASON ${year + 1} (YOUR OTHER OFFERS COUNT TOO). OFFER LESS OR WITHDRAW ANOTHER.` };
+        if (l.teams[me].roster.length >= ACTIVE_MAX) return { kind: 'blocked', message: `YOUR ROSTER IS FULL (${ACTIVE_MAX}). RELEASE SOMEONE FIRST.` };
+        placeBid(fa, playerId, me, offer);
+        void setLeague(l);
+        return { kind: 'pending', message: 'OFFER SENT. HE DECIDES AT THE END OF THE DAY (NEXT DAY). YOU CAN CHANGE IT UNTIL THEN.' };
+      },
+      onClose: () => this.openSeason(undefined, 'fa'),
     });
   }
 

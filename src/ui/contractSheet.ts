@@ -42,6 +42,12 @@ export interface ContractSheetOptions {
   advise: (offer: SheetOffer) => { grade: Grade; worth: number; warnings: string[] };
   onSend: (offer: SheetOffer) => SheetResult;
   onClose: () => void;
+  /** 6c-2 (free agency): the send button's text, an offer already out (the sheet starts on it), and taking it back. */
+  sendLabel?: string;
+  current?: SheetOffer;
+  onWithdraw?: () => string;
+  /** 6c-2: the title (default PLAYER CONTRACT). */
+  title?: string;
 }
 
 let close: (() => void) | null = null;
@@ -55,7 +61,7 @@ export function openContractSheet(o: ContractSheetOptions) {
   closeContractSheet();
   let ask = o.ask;
   let range = o.range;
-  const offer: SheetOffer = {
+  const offer: SheetOffer = o.current ? { ...o.current } : {
     years: Math.min(5, Math.max(1, ask.years)),
     perYear: Math.round(ask.perYear / moneyStep(ask.perYear)) * moneyStep(ask.perYear),
     guarantee: Math.round(ask.guarantee * 20) / 20,
@@ -65,6 +71,7 @@ export function openContractSheet(o: ContractSheetOptions) {
   let message = o.status;
   let tone: 'good' | 'bad' | 'note' = 'note';
   let done = o.walked || o.pending;
+  let withdrawn = !o.current;
   let signed = false;
 
   const el = document.createElement('div');
@@ -77,7 +84,7 @@ export function openContractSheet(o: ContractSheetOptions) {
       <div class="cs-board" role="dialog" aria-label="Contract">
         <div class="cs-clip"></div>
         <div class="cs-paper">
-          <div class="cs-title">PLAYER CONTRACT · FROM SEASON ${o.start}</div>
+          <div class="cs-title">${o.title ?? 'PLAYER CONTRACT'} · FROM SEASON ${o.start}</div>
           <div class="cs-who"><b>${esc(o.name.toUpperCase())}</b> · ${o.pos} · AGE ${o.age}</div>
           <div class="cs-line">AGENT: ${esc(o.agent.toUpperCase())} (${o.agentStyle}) · CARES MOST ABOUT ${o.priority}</div>
           <div class="cs-line">HE WANTS: ${money(range[0])} - ${money(range[1])} A SEASON, ${ask.years} SEASON${ask.years === 1 ? '' : 'S'}, ~${Math.round(ask.guarantee * 100)}% GUARANTEED</div>
@@ -97,7 +104,8 @@ export function openContractSheet(o: ContractSheetOptions) {
           <div class="cs-gm"><span class="cs-grade g-${adv.grade}">${GRADE_WORDS[adv.grade]}</span> ASSISTANT GM: HE&#39;S WORTH ABOUT ${money(adv.worth)} A SEASON OVER THIS DEAL.${adv.warnings.map((w) => ` ${esc(w)}.`).join('')}</div>
           ${message ? `<div class="cs-msg ${tone}">${esc(message)}</div>` : ''}
           <div class="cs-btns">
-            <button type="button" class="cs-send" data-act="send" ${done ? 'disabled' : ''}>${o.instant ? 'SEND OFFER' : 'SEND OFFER (ANSWER AFTER THIS WEEK)'}</button>
+            <button type="button" class="cs-send" data-act="send" ${done ? 'disabled' : ''}>${o.sendLabel ?? (o.instant ? 'SEND OFFER' : 'SEND OFFER (ANSWER AFTER THIS WEEK)')}</button>
+            ${o.onWithdraw && !withdrawn ? '<button type="button" class="cs-close" data-act="withdraw">WITHDRAW</button>' : ''}
             <button type="button" class="cs-close" data-act="close">CLOSE</button>
           </div>
           ${signed ? `<div class="cs-stamp">SIGNED</div>` : ''}
@@ -110,6 +118,13 @@ export function openContractSheet(o: ContractSheetOptions) {
     if (t.dataset.act === 'close') {
       closeContractSheet();
       o.onClose();
+      return;
+    }
+    if (t.dataset.act === 'withdraw' && o.onWithdraw) {
+      message = o.onWithdraw();
+      tone = 'note';
+      withdrawn = true;
+      render();
       return;
     }
     if (done && t.dataset.act !== 'close') return;
@@ -130,7 +145,9 @@ export function openContractSheet(o: ContractSheetOptions) {
         range = [Math.round((ask.perYear * 0.94) / 100) * 100, Math.round((ask.perYear * 1.04) / 100) * 100];
       }
       if (r.kind === 'accept') signed = true;
-      if (r.kind === 'accept' || r.kind === 'walk' || r.kind === 'pending') done = true;
+      // 6c-2: a free agency bid can be changed until he decides.
+      if (r.kind === 'pending' && o.onWithdraw) withdrawn = false;
+      else if (r.kind === 'accept' || r.kind === 'walk' || r.kind === 'pending') done = true;
     }
     render();
   });
