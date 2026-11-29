@@ -196,7 +196,7 @@ import { closeContractSheet, openContractSheet, type SheetResult } from '../ui/c
 import { canRelease, capFor, capHit, capSheet, yearsLeft, ensureContracts, fillRosters, money, releasePlayer, startContractYear } from '../finance/contracts';
 import { capView, contractView } from '../finance/capView';
 import { AGENCIES, agencyOf, askingPrice, mainPriority, PRIORITY_WORDS, ratedGames, respond, seasonForm, STYLE_WORDS, wouldStart, type Ask } from '../finance/agents';
-import { applyTag, bigSeasonDemands, canTag, contractFromOffer, cutShort, expectedRange, expectedRole, incentiveChance, MILESTONES, milestoneValue, ROLE_NAMES, termsWorth, type OfferContext, type SheetOffer, type Talk } from '../finance/negotiation';
+import { applyTag, bigSeasonDemands, canTag, contractFromOffer, cutShort, dealGrade, dealWarnings, expectedRange, expectedRole, incentiveChance, MILESTONES, milestoneValue, ROLE_NAMES, termsWorth, type OfferContext, type SheetOffer, type Talk } from '../finance/negotiation';
 
 /** 6b: a finished season's numbers that contracts look at (form, records, stats, games). */
 interface LastSeason {
@@ -2717,7 +2717,7 @@ export class FieldScene extends Phaser.Scene {
       ...(playerId !== undefined && { startPlayerId: playerId, startTab: 'stats' as const }),
       ...(startView && { startView }),
       finance: {
-        cap: () => capView(l, t.id, year, mine),
+        cap: () => capView(l, t.id, year, mine, mine ? this.asker(year + 1) : undefined),
         contract: (id) => contractView(l, t.id, id, year, mine, this.asker(year + 1), !!this.season && seasonDone(this.season)),
         onRelease: (id) => {
           if (!mine || !canRelease(l, t.id, id).ok) return;
@@ -2729,6 +2729,8 @@ export class FieldScene extends Phaser.Scene {
         },
         ...(mine && {
           onNegotiate: (id: number) => this.openNegotiation(id, teamId),
+          // 6b: sign several at once at exactly what they ask (a sure yes, so at once even in the season).
+          onSignAsks: (ids: number[]) => this.signAtAsk(ids, teamId),
           // 6b-3: the franchise tag (re-sign window only; checked again here).
           onTag: (id: number) => {
             const p = l.players[id];
@@ -2808,6 +2810,30 @@ export class FieldScene extends Phaser.Scene {
     return out;
   }
 
+  /** 6b: signs these players at their asking price, best first, while next season's cap has room. */
+  private signAtAsk(ids: number[], teamId: number): string {
+    const l = this.league!;
+    const year = this.season!.year;
+    const signed: string[] = [];
+    let noRoom = 0;
+    const players = ids.map((id) => l.players[id]).sort((a, b) => currentAbility(b) - currentAbility(a));
+    for (const p of players) {
+      if (!p.contract || yearsLeft(p.contract, year) !== 1 || p.extension) continue;
+      const talk = this.talkFor(p, teamId);
+      if (talk.walked || talk.pending) continue;
+      const sheet = capSheet(l, teamId, year);
+      if (sheet.nextCap - sheet.nextCommitted < talk.ask.perYear) {
+        noRoom++;
+        continue;
+      }
+      const offer: SheetOffer = { ...talk.ask, years: Math.min(5, Math.max(1, talk.ask.years)), role: this.offerTerms(p, teamId).expected, incentive: 0 };
+      if (this.answerOffer(p, teamId, offer).kind === 'accept') signed.push(p.lastName.toUpperCase());
+    }
+    void setLeague(l);
+    const out = signed.length ? `SIGNED ${signed.length}: ${signed.join(', ')}.` : 'NOBODY SIGNED.';
+    return noRoom ? `${out} ${noRoom} DID NOT FIT UNDER NEXT SEASON'S CAP.` : out;
+  }
+
   /** 6b-2: the contract sheet for one of your players in his last season. */
   private openNegotiation(playerId: number, teamId: number) {
     const l = this.league!;
@@ -2832,6 +2858,7 @@ export class FieldScene extends Phaser.Scene {
       range: expectedRange(talk.ask),
       expected: this.offerTerms(p, teamId).expected,
       milestone: MILESTONES[p.position].label,
+      advise: (offer) => ({ ...dealGrade(p, offer.perYear, offer.years, year + 1), warnings: dealWarnings(p, offer) }),
       instant,
       status: talk.pending ? 'OFFER SENT: WAITING FOR HIS ANSWER AFTER THIS WEEK.' : talk.walked ? 'HE HAS BROKEN OFF TALKS.' : (talk.last ?? null),
       walked: !!talk.walked,

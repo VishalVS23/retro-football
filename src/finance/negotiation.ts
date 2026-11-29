@@ -7,7 +7,7 @@
  * window (the season is over) at once.
  */
 import { currentAbility, type Player } from '../players/player';
-import type { Position } from '../players/positions';
+import { PEAK_AGE, type Position } from '../players/positions';
 import type { PlayerLine, StatKey } from '../league/playerStats';
 import { capFor, capHit, capSheet, isActive, lastYear, marketValue, minSalary, yearsLeft, type Contract } from './contracts';
 import type { League } from '../league/league';
@@ -226,4 +226,48 @@ export function cutShort(league: League, teamId: number, p: Player, year: number
   const t = league.teams[teamId];
   if (bonusLeft > 0) t.dead = [...(t.dead ?? []), { year: year + 1, amount: bonusLeft, playerId: p.id }];
   return bonusLeft;
+}
+
+/** Deal grades (the assistant GM's view of a contract). */
+export type Grade = 'great' | 'good' | 'fair' | 'over' | 'bad';
+export const GRADE_WORDS: Record<Grade, string> = { great: 'GREAT VALUE', good: 'GOOD VALUE', fair: 'FAIR DEAL', over: 'OVERPAY', bad: 'BIG OVERPAY' };
+export const GRADE_SHORT: Record<Grade, string> = { great: 'GREAT', good: 'GOOD', fair: 'FAIR', over: 'OVER', bad: 'BAD' };
+/** Worth / cost at or above each bar = that grade. */
+const GRADE_BARS: [number, Grade][] = [
+  [1.2, 'great'],
+  [1.06, 'good'],
+  [0.94, 'fair'],
+  [0.8, 'over'],
+];
+
+export interface DealGrade {
+  grade: Grade;
+  /** What he'd be worth on the open market, per season, averaged over the deal (age and the rising cap counted). */
+  worth: number;
+  /** worth / what he's paid. */
+  ratio: number;
+}
+
+/**
+ * How good a deal is for the team: what he's worth season by season over the deal (he ages) against
+ * what he's paid, all at the starting season's cap. Seasons from `start`.
+ */
+export function dealGrade(p: Player, perYear: number, years: number, start: number): DealGrade {
+  let worth = 0;
+  // Every season valued at the starting season's cap: a rising cap shouldn't make any flat deal look good.
+  for (let i = 0; i < years; i++) worth += marketValue({ ...p, age: p.age + i }, start);
+  worth /= Math.max(1, years);
+  const ratio = worth / Math.max(1, perYear);
+  const grade = GRADE_BARS.find(([bar]) => ratio >= bar)?.[1] ?? 'bad';
+  return { grade, worth: Math.round(worth), ratio };
+}
+
+/** The assistant GM's warnings about an offer (besides the grade). */
+export function dealWarnings(p: Player, offer: { years: number; guarantee: number }): string[] {
+  const out: string[] = [];
+  const past = p.age + offer.years - 1 - (PEAK_AGE[p.position] + 2);
+  if (offer.years >= 2 && past > 0) out.push("HE'LL BE PAST HIS BEST BEFORE IT ENDS");
+  if (offer.guarantee >= 0.6) out.push('LOTS OF GUARANTEED MONEY: HARD TO CUT LATER');
+  if (offer.years >= 4 && p.age <= 25 && past <= 0) out.push('PLUS: LOCKS UP A YOUNG PLAYER FOR YEARS');
+  return out;
 }

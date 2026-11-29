@@ -2,7 +2,7 @@
  * What the CAP view and the CONTRACT tab show (Stage 6a). Pure logic.
  */
 import { fullName, type Player } from '../players/player';
-import { canTag, type TagCheck } from './negotiation';
+import { canTag, dealGrade, type DealGrade, type Grade, type TagCheck } from './negotiation';
 import { AGENCIES, agencyOf, mainPriority, PRIORITY_WORDS, STYLE_WORDS, type Ask } from './agents';
 import type { Position } from '../players/positions';
 import type { League } from '../league/league';
@@ -17,12 +17,23 @@ export interface CapRow {
   capHit: number;
   yearsLeft: number;
   dead: number;
+  /** 6b: the assistant GM's grade of his current deal (the seasons left). */
+  grade: Grade | null;
 }
 
 export interface CapView {
   sheet: CapSheet;
   /** 6b-2 (your team only): players in their last season and where their contract stands. */
-  expiring: { id: number; name: string; pos: Position; status: string }[];
+  expiring: {
+    id: number;
+    name: string;
+    pos: Position;
+    status: string;
+    /** 6b: what he asks to stay (null once signed / gone), its grade, and whether SIGN AT ASK can take him. */
+    ask: Ask | null;
+    grade: Grade | null;
+    selectable: boolean;
+  }[];
   /** Everyone on the team, biggest cap hit first. */
   rows: CapRow[];
   /** This season's dead money, biggest first. */
@@ -42,7 +53,15 @@ export function talkStatus(league: League, p: Player, year: number): string {
   return 'NOT SIGNED';
 }
 
-export function capView(league: League, teamId: number, year: number, mine = false): CapView {
+/** The grade of a player's current contract over the seasons he has left. */
+export function currentGrade(p: Player, year: number): Grade | null {
+  const c = p.contract;
+  if (!c || yearsLeft(c, year) < 1) return null;
+  const rows = contractYears(c, year);
+  return dealGrade(p, rows.reduce((a, r) => a + r.capHit, 0) / rows.length, rows.length, year).grade;
+}
+
+export function capView(league: League, teamId: number, year: number, mine = false, askFor?: (p: Player, teamId: number) => Ask): CapView {
   const t = league.teams[teamId];
   const rows: CapRow[] = [];
   for (const [ids, practice] of [
@@ -52,7 +71,17 @@ export function capView(league: League, teamId: number, year: number, mine = fal
     for (const id of ids) {
       const p = league.players[id];
       const c = p.contract;
-      rows.push({ id, name: fullName(p), pos: p.position, age: p.age, practice, capHit: c ? capHit(c, year) : 0, yearsLeft: c ? yearsLeft(c, year) : 0, dead: c ? deadIfCut(c, year) : 0 });
+      rows.push({
+        id,
+        name: fullName(p),
+        pos: p.position,
+        age: p.age,
+        practice,
+        capHit: c ? capHit(c, year) : 0,
+        yearsLeft: c ? yearsLeft(c, year) : 0,
+        dead: c ? deadIfCut(c, year) : 0,
+        grade: currentGrade(p, year),
+      });
     }
   }
   rows.sort((a, b) => b.capHit - a.capHit || a.name.localeCompare(b.name));
@@ -64,7 +93,13 @@ export function capView(league: League, teamId: number, year: number, mine = fal
     ? t.roster
         .map((id) => league.players[id])
         .filter((p) => p.contract && yearsLeft(p.contract, year) === 1)
-        .map((p) => ({ id: p.id, name: fullName(p), pos: p.position, status: talkStatus(league, p, year) }))
+        .map((p) => {
+          const talk = league.talks?.[p.id];
+          const live = talk && talk.year === year ? talk : null;
+          const open = !p.extension && !live?.walked && !live?.pending;
+          const ask = open ? (live?.ask ?? askFor?.(p, teamId) ?? null) : null;
+          return { id: p.id, name: fullName(p), pos: p.position, status: talkStatus(league, p, year), ask, grade: ask ? dealGrade(p, ask.perYear, ask.years, year + 1).grade : null, selectable: !!ask };
+        })
     : [];
   return { sheet: capSheet(league, teamId, year), expiring, rows, dead };
 }
@@ -102,6 +137,8 @@ export interface ContractView {
   tag: TagCheck | null;
   /** 6b-3: he asked for a new deal after a big season (you can negotiate in the re-sign window). */
   demand: boolean;
+  /** 6b: the assistant GM on his current deal (seasons left). */
+  grade: DealGrade | null;
 }
 
 export function contractView(
@@ -146,5 +183,6 @@ export function contractView(
       : null,
     tag: releaseAllowed && window && last && !p.extension && !league.teams[teamId].practice.includes(playerId) ? canTag(league, teamId, p, year) : null,
     demand,
+    grade: rows.length ? dealGrade(p, rows.reduce((a, r) => a + r.capHit, 0) / rows.length, rows.length, year) : null,
   };
 }

@@ -8,7 +8,7 @@ import '@fontsource/press-start-2p/latin-400.css';
 import './contractSheet.css';
 import { money } from '../finance/contracts';
 import type { Ask } from '../finance/agents';
-import { moneyStep, ROLE_IDS, ROLE_NAMES, TERMS, type RoleId, type SheetOffer } from '../finance/negotiation';
+import { GRADE_WORDS, moneyStep, ROLE_IDS, ROLE_NAMES, TERMS, type Grade, type RoleId, type SheetOffer } from '../finance/negotiation';
 
 export type SheetResult =
   | { kind: 'accept'; message: string }
@@ -38,6 +38,8 @@ export interface ContractSheetOptions {
   /** Next season's cap and what's already committed (without him). */
   nextCap: number;
   nextCommitted: number;
+  /** 6b: the assistant GM's view of the offer as it stands. */
+  advise: (offer: SheetOffer) => { grade: Grade; worth: number; warnings: string[] };
   onSend: (offer: SheetOffer) => SheetResult;
   onClose: () => void;
 }
@@ -69,6 +71,7 @@ export function openContractSheet(o: ContractSheetOptions) {
   el.id = 'contract-sheet';
   const render = () => {
     const space = o.nextCap - o.nextCommitted - offer.perYear;
+    const adv = o.advise(offer);
     const btn = (attr: string, label: string, on: boolean) => `<button type="button" class="cs-opt${on ? ' on' : ''}" ${attr}>${label}</button>`;
     el.innerHTML = `
       <div class="cs-board" role="dialog" aria-label="Contract">
@@ -91,6 +94,7 @@ export function openContractSheet(o: ContractSheetOptions) {
             <span class="cs-opts">${TERMS.incentiveAmounts.map((a) => btn(`data-inc="${a}"`, a ? money(a) : 'NONE', offer.incentive === a)).join('')}<span class="cs-small">FOR ${o.milestone} IN A SEASON</span></span>
           </div>
           <div class="cs-line">TOTAL ${money(offer.perYear * offer.years)} OVER ${offer.years} SEASON${offer.years === 1 ? '' : 'S'} · CAP SPACE IN SEASON ${o.start} AFTER: <span class="${space < 0 ? 'cs-bad' : 'cs-good'}">${money(space)}</span></div>
+          <div class="cs-gm"><span class="cs-grade g-${adv.grade}">${GRADE_WORDS[adv.grade]}</span> ASSISTANT GM: HE&#39;S WORTH ABOUT ${money(adv.worth)} A SEASON OVER THIS DEAL.${adv.warnings.map((w) => ` ${esc(w)}.`).join('')}</div>
           ${message ? `<div class="cs-msg ${tone}">${esc(message)}</div>` : ''}
           <div class="cs-btns">
             <button type="button" class="cs-send" data-act="send" ${done ? 'disabled' : ''}>${o.instant ? 'SEND OFFER' : 'SEND OFFER (ANSWER AFTER THIS WEEK)'}</button>

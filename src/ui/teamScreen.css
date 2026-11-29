@@ -574,3 +574,69 @@
 .ts-text.warn {
   color: #ff7a7a;
 }
+
+/* 6b: deal grades and signing several at their ask */
+.ts-grade {
+  display: inline-block;
+  padding: 1px 3px;
+  border-radius: 2px;
+  color: var(--ts-navy);
+}
+.ts-grade.g-great {
+  background: #2fbf5a;
+}
+.ts-grade.g-good {
+  background: #9be37a;
+}
+.ts-grade.g-fair {
+  background: #ffd166;
+}
+.ts-grade.g-over {
+  background: #ff9f43;
+}
+.ts-grade.g-bad {
+  background: #e05252;
+}
+.ts-pick {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  font: inherit;
+  font-size: 8px;
+  background: var(--ts-card);
+  color: var(--ts-gold);
+  border: 2px solid var(--ts-dim);
+  border-radius: 2px;
+  cursor: pointer;
+}
+.ts-pick.on {
+  border-color: var(--ts-gold);
+}
+.ts-signbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.ts-pickall,
+.ts-signasks {
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 8px;
+  color: var(--ts-navy);
+  border: 2px solid var(--ts-navy);
+  border-radius: 3px;
+  box-shadow: 0 3px 0 var(--ts-navy);
+  cursor: pointer;
+}
+.ts-pickall {
+  background: var(--ts-dim);
+}
+.ts-signasks {
+  background: #3fbf5f;
+}
+.ts-signasks:disabled {
+  background: #6b7a8c;
+  cursor: default;
+}

@@ -177,3 +177,30 @@
     opacity: 0.85;
   }
 }
+
+.cs-gm {
+  margin-top: 6px;
+  color: #2a3a5a;
+}
+.cs-grade {
+  display: inline-block;
+  padding: 2px 5px;
+  margin-right: 4px;
+  border: 2px solid #0d1b2a;
+  border-radius: 2px;
+}
+.cs-grade.g-great {
+  background: #2fbf5a;
+}
+.cs-grade.g-good {
+  background: #9be37a;
+}
+.cs-grade.g-fair {
+  background: #ffd166;
+}
+.cs-grade.g-over {
+  background: #ff9f43;
+}
+.cs-grade.g-bad {
+  background: #e05252;
+}

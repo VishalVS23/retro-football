@@ -4,7 +4,7 @@ import { createRng } from '../sim/rng';
 import { generateLeague } from '../league/league';
 import { capHit, capSheet, ensureContracts, releasePlayer, startContractYear } from './contracts';
 import { askingPrice, respond } from './agents';
-import { contractFromOffer, expectedRange, expectedRole, incentiveChance, MILESTONES, termsWorth, type SheetOffer } from './negotiation';
+import { contractFromOffer, dealGrade, dealWarnings, expectedRange, expectedRole, incentiveChance, MILESTONES, termsWorth, type SheetOffer } from './negotiation';
 
 const wr = (quality: number, age = 27) => generatePlayer(createRng(4), { id: 3, position: 'WR', quality, age });
 
@@ -103,5 +103,18 @@ describe('the new season with your team', () => {
     const dead = releasePlayer(l, 0, p.id, 1);
     expect(dead).toBeGreaterThanOrEqual(p.contract === undefined ? 13_500 : 0);
     expect(p.extension).toBeUndefined();
+  });
+});
+
+describe('deal grades (assistant GM)', () => {
+  it('paying less is a better grade; long deals for older players grade worse', () => {
+    const p = wr(14, 27);
+    const worth = dealGrade(p, 10_000, 1, 2).worth;
+    expect(dealGrade(p, Math.round(worth * 0.7), 3, 2).grade).toBe('great');
+    expect(dealGrade(p, worth, 1, 2).grade).toBe('fair');
+    expect(dealGrade(p, Math.round(worth * 1.5), 3, 2).grade).toBe('bad');
+    const old = wr(14, 31);
+    expect(dealGrade(old, 8000, 4, 2).ratio).toBeLessThan(dealGrade(old, 8000, 1, 2).ratio);
+    expect(dealWarnings(old, { years: 4, guarantee: 0.7 }).length).toBe(2);
   });
 });

@@ -19,6 +19,7 @@ import { ratingBand } from '../league/gameRatings';
 import type { PlayerLine } from '../league/playerStats';
 import type { CapView, ContractView } from '../finance/capView';
 import { money } from '../finance/contracts';
+import { GRADE_SHORT, GRADE_WORDS, type Grade } from '../finance/negotiation';
 
 export interface TeamScreenOptions {
   team: { abbr: string; city: string; nickname: string; color: string };
@@ -43,6 +44,8 @@ export interface TeamScreenOptions {
     onNegotiate?: (playerId: number) => void;
     /** 6b-3: franchise-tags him (the screen is then drawn again). */
     onTag?: (playerId: number) => void;
+    /** 6b: signs these players at their asking price; returns a line for the screen. */
+    onSignAsks?: (playerIds: number[]) => string;
   };
 }
 
@@ -141,8 +144,13 @@ function statsHtml(p: Player, info: PlayerStatsInfo): string {
     ${past}`;
 }
 
+/** 6b: a deal grade as a small coloured tag. */
+function gradeTag(g: Grade | null): string {
+  return g ? `<span class="ts-grade g-${g}">${GRADE_SHORT[g]}</span>` : '-';
+}
+
 /** 6a: the CAP view: this season's cap, payroll, dead money and space, then every contract. */
-function capHtml(v: CapView): string {
+function capHtml(v: CapView, picked: ReadonlySet<number>, note: string | null, canSign: boolean): string {
   const s = v.sheet;
   const box = (label: string, value: string, cls = '') => `<div class="ts-capbox ${cls}"><span>${label}</span><b>${value}</b></div>`;
   const floor =
@@ -152,7 +160,7 @@ function capHtml(v: CapView): string {
   const rows = v.rows
     .map(
       (r) =>
-        `<tr data-id="${r.id}" class="ts-caprow"><td class="l name">${esc(r.name)}</td><td class="l"><span class="ts-pos pos-${r.pos}">${r.practice ? 'PS' : r.pos}</span></td><td>${r.age}</td><td>${money(r.capHit)}</td><td>${r.yearsLeft}</td><td>${r.dead ? money(r.dead) : '-'}</td></tr>`,
+        `<tr data-id="${r.id}" class="ts-caprow"><td class="l name">${esc(r.name)}</td><td class="l"><span class="ts-pos pos-${r.pos}">${r.practice ? 'PS' : r.pos}</span></td><td>${r.age}</td><td>${money(r.capHit)}</td><td>${r.yearsLeft}</td><td>${r.dead ? money(r.dead) : '-'}</td><td>${gradeTag(r.grade)}</td></tr>`,
     )
     .join('');
   const dead = v.dead.length
@@ -160,10 +168,28 @@ function capHtml(v: CapView): string {
         .map((d) => `<tr class="dim"><td class="l">${esc(d.name)}</td><td>${money(d.amount)}</td></tr>`)
         .join('')}</table></div>`
     : '';
+  const chosen = v.expiring.filter((r) => r.selectable && picked.has(r.id));
+  const total = chosen.reduce((a, r) => a + (r.ask?.perYear ?? 0), 0);
+  const left = s.nextCap - s.nextCommitted - total;
+  const anySelectable = canSign && v.expiring.some((r) => r.selectable);
   const expiring = v.expiring.length
-    ? `<div class="ts-section"><div class="ts-h">EXPIRING CONTRACTS (RE-SIGN OR THEY LEAVE AT SEASON END)</div><table class="ts-stable ts-captable">${v.expiring
-        .map((r) => `<tr data-id="${r.id}" class="ts-caprow"><td class="l name">${esc(r.name)}</td><td class="l"><span class="ts-pos pos-${r.pos}">${r.pos}</span></td><td class="l">${esc(r.status)}</td></tr>`)
-        .join('')}</table></div>`
+    ? `<div class="ts-section"><div class="ts-h">EXPIRING CONTRACTS (RE-SIGN OR THEY LEAVE AT SEASON END)</div><table class="ts-stable ts-captable">
+        <tr>${anySelectable ? '<th></th>' : ''}<th class="l">NAME</th><th class="l">POS</th><th class="l">STATUS</th><th>ASKS</th><th>VALUE</th></tr>
+        ${v.expiring
+          .map(
+            (r) =>
+              `<tr data-id="${r.id}" class="ts-caprow">${anySelectable ? `<td>${r.selectable ? `<button type="button" class="ts-pick${picked.has(r.id) ? ' on' : ''}" data-pick="${r.id}" aria-label="Select">${picked.has(r.id) ? 'X' : ''}</button>` : ''}</td>` : ''}<td class="l name">${esc(r.name)}</td><td class="l"><span class="ts-pos pos-${r.pos}">${r.pos}</span></td><td class="l">${esc(r.status)}</td><td>${r.ask ? `${money(r.ask.perYear)} X${r.ask.years}` : '-'}</td><td>${gradeTag(r.grade)}</td></tr>`,
+          )
+          .join('')}</table>
+        ${
+          anySelectable
+            ? `<div class="ts-signbar"><button type="button" class="ts-pickall" data-act="pickall">${chosen.length === v.expiring.filter((r) => r.selectable).length ? 'CLEAR' : 'SELECT ALL'}</button>
+               <button type="button" class="ts-signasks" data-act="signasks" ${chosen.length && left >= 0 ? '' : 'disabled'}>SIGN ${chosen.length || ''} AT THEIR ASKING PRICE</button>
+               <span class="ts-text ${left < 0 ? 'warn' : ''}">${chosen.length ? `${money(total)} A SEASON · SPACE IN SEASON ${s.year + 1} AFTER: ${money(left)}` : 'PICK PLAYERS TO SIGN AT WHAT THEY ASK.'}</span></div>`
+            : ''
+        }
+        ${note ? `<div class="ts-text good">${esc(note)}</div>` : ''}
+      </div>`
     : '';
   return `
     ${expiring}
@@ -172,7 +198,7 @@ function capHtml(v: CapView): string {
     </div>
     ${floor}
     <div class="ts-section"><div class="ts-h">CONTRACTS (TAP ONE)</div>
-      <table class="ts-stable ts-captable"><tr><th class="l">NAME</th><th class="l">POS</th><th>AGE</th><th>CAP HIT</th><th>YRS</th><th>DEAD IF CUT</th></tr>${rows}</table>
+      <table class="ts-stable ts-captable"><tr><th class="l">NAME</th><th class="l">POS</th><th>AGE</th><th>CAP HIT</th><th>YRS</th><th>DEAD IF CUT</th><th>VALUE</th></tr>${rows}</table>
     </div>
     ${dead}`;
 }
@@ -193,6 +219,7 @@ function contractHtml(c: ContractView | null, confirm: boolean, tagConfirm = fal
   return `
     <div class="ts-section">
       <div class="ts-h">CONTRACT</div>
+      ${c.grade ? `<div class="ts-text">ASSISTANT GM: <span class="ts-grade g-${c.grade.grade}">${GRADE_WORDS[c.grade.grade]}</span>. HE&#39;S WORTH ABOUT ${money(c.grade.worth)} A SEASON OVER WHAT&#39;S LEFT OF IT.</div>` : ''}
       <div class="ts-text">${c.years}-SEASON DEAL ${c.signed >= 1 ? `STARTING IN SEASON ${c.signed}` : `SIGNED BEFORE SEASON 1`}. ${c.yearsLeft} SEASON${c.yearsLeft === 1 ? '' : 'S'} LEFT (THROUGH SEASON ${c.through}).</div>
       <div class="ts-text">STILL TO COME ${money(c.remaining)}, OF IT GUARANTEED ${money(c.guaranteedLeft)}. MARKET VALUE ABOUT ${money(c.market)} A SEASON.</div>
       <table class="ts-stable"><tr><th class="l">SEASON</th><th>SALARY</th><th>BONUS</th><th>CAP HIT</th><th>GUAR.</th></tr>${rows}</table>
@@ -295,6 +322,9 @@ export function openTeamScreen(o: TeamScreenOptions) {
   let player: RosterRow | null = null;
   /** 6a: RELEASE was tapped once (the next tap releases). */
   let confirm = false;
+  /** 6b: expiring players picked for SIGN AT THEIR ASKING PRICE, and the line after signing. */
+  const picked = new Set<number>();
+  let signNote: string | null = null;
   /** 6b-3: FRANCHISE TAG was tapped once. */
   let tagConfirm = false;
   let keepScroll = false;
@@ -336,7 +366,9 @@ export function openTeamScreen(o: TeamScreenOptions) {
     }
     if (view === 'cap' && o.finance) {
       const cap = o.finance.cap();
-      main.innerHTML = `<div class="ts-head"><div class="ts-title">SALARY CAP · ${esc(o.team.abbr)} · SEASON ${cap.sheet.year}</div></div>${capHtml(cap)}`;
+      const top = main.scrollTop;
+      main.innerHTML = `<div class="ts-head"><div class="ts-title">SALARY CAP · ${esc(o.team.abbr)} · SEASON ${cap.sheet.year}</div></div>${capHtml(cap, picked, signNote, !!o.finance.onSignAsks)}`;
+      main.scrollTop = top;
       return;
     }
     const list = rows().filter((r) => view !== 'roster' || filter === 'all' || unitOf(r.position) === filter);
@@ -384,6 +416,30 @@ export function openTeamScreen(o: TeamScreenOptions) {
     if (tb) {
       tab = tb.dataset.tab as Tab;
       confirm = false;
+      render();
+      return;
+    }
+    const pick = t.closest<HTMLElement>('[data-pick]');
+    if (pick) {
+      const id = Number(pick.dataset.pick);
+      if (picked.has(id)) picked.delete(id);
+      else picked.add(id);
+      signNote = null;
+      render();
+      return;
+    }
+    const capAct = t.closest<HTMLElement>('[data-act]')?.dataset.act;
+    if (capAct === 'pickall' && o.finance) {
+      const ids = o.finance.cap().expiring.filter((r) => r.selectable).map((r) => r.id);
+      const all = ids.every((id) => picked.has(id));
+      picked.clear();
+      if (!all) ids.forEach((id) => picked.add(id));
+      render();
+      return;
+    }
+    if (capAct === 'signasks' && o.finance?.onSignAsks) {
+      signNote = o.finance.onSignAsks([...picked]);
+      picked.clear();
       render();
       return;
     }
