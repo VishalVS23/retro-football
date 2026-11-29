@@ -300,8 +300,14 @@ function practiceHits(league: League, t: Team, year: number): number {
  * and free agency. Returns, per team, who re-signed and who left.
  */
 export const WALK_SHARE = 0.6;
+/** 6b-1: a team won't pay an ask above this many times his market value (he leaves instead). */
+export const MAX_OVERPAY = 1.25;
 
-export function startContractYear(league: League, seed: number, year: number): { resigned: number[]; left: number[] }[] {
+/**
+ * `askFor` (6b-1): what he asks his own team per season ($K; agents.ts `askingPrice`). Missing = his
+ * market value, +/- MARKET.noise.
+ */
+export function startContractYear(league: League, seed: number, year: number, askFor?: (p: Player, teamId: number) => number): { resigned: number[]; left: number[] }[] {
   const rng = createRng((seed ^ CONTRACT_SALT ^ 0x51 ^ Math.imul(year, 0x85ebca6b)) >>> 0);
   return league.teams.map((t) => {
     t.dead = (t.dead ?? []).filter((d) => d.year >= year);
@@ -317,9 +323,10 @@ export function startContractYear(league: League, seed: number, year: number): {
     const open = ACTIVE_MAX - (t.roster.length - due.length);
     due.forEach((p, i) => {
       const reserve = min * Math.max(0, open - i - 1);
-      const want = marketValue(p, year) * rng.range(1 - MARKET.noise, 1 + MARKET.noise);
+      const market = marketValue(p, year);
+      const want = askFor ? askFor(p, t.id) * rng.range(0.95, 1.05) : market * rng.range(1 - MARKET.noise, 1 + MARKET.noise);
       const perYear = Math.max(min, Math.min(want, space - reserve));
-      if (perYear < want * WALK_SHARE) {
+      if (perYear < want * WALK_SHARE || (askFor && want > Math.max(min, market * MAX_OVERPAY))) {
         t.roster = t.roster.filter((id) => id !== p.id);
         league.freeAgents = [...(league.freeAgents ?? []).filter((id) => id !== p.id), p.id];
         left.push(p.id);

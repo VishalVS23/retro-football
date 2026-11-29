@@ -182,6 +182,11 @@ function contractHtml(c: ContractView | null, confirm: boolean): string {
       <table class="ts-stable"><tr><th class="l">SEASON</th><th>SALARY</th><th>BONUS</th><th>CAP HIT</th><th>GUAR.</th></tr>${rows}</table>
     </div>
     <div class="ts-section">
+      <div class="ts-h">AGENT</div>
+      <div class="ts-text">${esc(c.agent.toUpperCase())} (${c.agentStyle}). CARES MOST ABOUT: ${c.priority}.</div>
+      ${c.ask ? `<div class="ts-text">IN HIS LAST SEASON. TO STAY HE WOULD ASK ABOUT ${money(c.ask.perYear)} A SEASON FOR ${c.ask.years} SEASON${c.ask.years === 1 ? '' : 'S'}, ${Math.round(c.ask.guarantee * 100)}% GUARANTEED.</div>` : ''}
+    </div>
+    <div class="ts-section">
       <div class="ts-h">IF RELEASED NOW</div>
       <div class="ts-text">DEAD MONEY ${money(c.dead)} ON THIS SEASON&#39;S CAP. THIS SEASON IT ${saved}.</div>
       ${release}

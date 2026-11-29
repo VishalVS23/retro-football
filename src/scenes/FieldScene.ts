@@ -194,6 +194,7 @@ import { closeChooseTeam, openChooseTeam } from '../ui/chooseTeam';
 import { closeTeamScreen, openTeamScreen } from '../ui/teamScreen';
 import { canRelease, capFor, capHit, ensureContracts, fillRosters, money, releasePlayer, startContractYear } from '../finance/contracts';
 import { capView, contractView } from '../finance/capView';
+import { askingPrice, seasonForm, wouldStart, type Ask } from '../finance/agents';
 import { practiceRows, rosterRows } from '../league/rosterView';
 import { LEADER_CATS, gameLog, leaders, pastSeasons, playerTotals, ratingLeaders, statSummary, teamTotals } from '../league/leaders';
 import type { PlayerStatsInfo } from '../ui/teamScreen';
@@ -2705,7 +2706,7 @@ export class FieldScene extends Phaser.Scene {
       ...(startView && { startView }),
       finance: {
         cap: () => capView(l, t.id, year),
-        contract: (id) => contractView(l, t.id, id, year, mine),
+        contract: (id) => contractView(l, t.id, id, year, mine, this.asker(year + 1)),
         onRelease: (id) => {
           if (!mine || !canRelease(l, t.id, id).ok) return;
           releasePlayer(l, t.id, id, year);
@@ -2718,11 +2719,30 @@ export class FieldScene extends Phaser.Scene {
     });
   }
 
-  /** 6a: START NEXT SEASON: contracts that ran out re-sign or leave, rosters are filled; news for the user. */
-  private newContractYear(year: number) {
+  /**
+   * 6b-1: what a player would ask his own team for a deal starting in `year`, judged on this season so
+   * far (form = average game rating, the team's win share) unless `last` gives a finished season's.
+   */
+  private asker(year: number, last?: { form: Map<number, number>; winPct: number[] }): (p: Player, teamId: number) => Ask {
+    const l = this.league!;
+    const s = this.season;
+    const form = last?.form ?? seasonForm(this.leagueStats.boxes);
+    const rows = last ? null : s ? standingRows(s, l.teams) : null;
+    const winPct = (teamId: number) => {
+      if (last) return last.winPct[teamId] ?? 0.5;
+      const r = rows?.[teamId];
+      return r && r.w + r.l + r.t > 0 ? r.pct : 0.5;
+    };
+    return (p, teamId) =>
+      askingPrice(p, { year, teamId, own: true, winPct: winPct(teamId), starter: wouldStart(p, l.teams[teamId].roster.map((id) => l.players[id])), form: form.get(p.id) ?? null });
+  }
+
+  /** 6a: START NEXT SEASON: contracts that ran out re-sign (6b-1: at their asking price) or leave, rosters are filled; news for the user. */
+  private newContractYear(year: number, last: { form: Map<number, number>; winPct: number[] }) {
     const l = this.league!;
     const me = l.userTeamId!;
-    const done = startContractYear(l, this.saveSeed, year);
+    const ask = this.asker(year, last);
+    const done = startContractYear(l, this.saveSeed, year, (p, teamId) => ask(p, teamId).perYear);
     const signed = fillRosters(l, this.saveSeed, year, me);
     const hit = (id: number) => {
       const c = l.players[id].contract;
@@ -2890,12 +2910,15 @@ export class FieldScene extends Phaser.Scene {
         if (summary) this.leagueStats = { ...this.leagueStats, seasons: [...(this.leagueStats.seasons ?? []).filter((x) => x.year !== s.year), summary] };
         const next = newSeason(l.teams, s.year + 1, seasonSeed(this.saveSeed, s.year + 1), finalPlaces(s, l.teams));
         this.season = next;
+        // 6b-1: the finished season's form and records set the asking prices of expiring contracts.
+        const rows = standingRows(s, l.teams);
+        const last = { form: seasonForm(this.leagueStats.boxes), winPct: l.teams.map((t) => rows[t.id]?.pct ?? 0.5) };
         // The finished season's box scores become each player's season totals (keeps the save small).
         this.leagueStats = closeSeasonStats(this.leagueStats, s.year);
         // 5a: last season's news stays a year.
         this.news = pruneNews(this.news, next.year);
         // 6a: contracts that ran out (re-signed or gone), then teams fill their rosters.
-        this.newContractYear(next.year);
+        this.newContractYear(next.year, last);
         // The new season's preview (after the roster changes).
         this.news = this.seasonPreview(this.news, next, championOf(s)?.champion);
         void setLeague(l);

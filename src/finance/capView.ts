@@ -1,7 +1,8 @@
 /**
  * What the CAP view and the CONTRACT tab show (Stage 6a). Pure logic.
  */
-import { fullName } from '../players/player';
+import { fullName, type Player } from '../players/player';
+import { AGENCIES, agencyOf, mainPriority, PRIORITY_WORDS, STYLE_WORDS, type Ask } from './agents';
 import type { Position } from '../players/positions';
 import type { League } from '../league/league';
 import { canRelease, capHit, capSheet, contractYears, deadIfCut, lastYear, marketValue, yearsLeft, type CapSheet, type ReleaseCheck } from './contracts';
@@ -64,9 +65,22 @@ export interface ContractView {
   market: number;
   /** Null = not the user's team (or not allowed here: during a game). */
   release: ReleaseCheck | null;
+  /** 6b-1: his agency and its style, and what he cares about most. */
+  agent: string;
+  agentStyle: string;
+  priority: string;
+  /** 6b-1: in his last season, what he'd ask to stay (per season, seasons); else null. */
+  ask: Ask | null;
 }
 
-export function contractView(league: League, teamId: number, playerId: number, year: number, releaseAllowed: boolean): ContractView | null {
+export function contractView(
+  league: League,
+  teamId: number,
+  playerId: number,
+  year: number,
+  releaseAllowed: boolean,
+  askFor?: (p: Player, teamId: number) => Ask,
+): ContractView | null {
   const p = league.players[playerId];
   const c = p?.contract;
   if (!c) return null;
@@ -85,5 +99,9 @@ export function contractView(league: League, teamId: number, playerId: number, y
     saved: capHit(c, year) - dead,
     market: marketValue(p, year),
     release: releaseAllowed ? canRelease(league, teamId, playerId) : null,
+    agent: AGENCIES[agencyOf(p)].name,
+    agentStyle: STYLE_WORDS[AGENCIES[agencyOf(p)].style],
+    priority: PRIORITY_WORDS[mainPriority(p)],
+    ask: askFor && yearsLeft(c, year) === 1 ? askFor(p, teamId) : null,
   };
 }
