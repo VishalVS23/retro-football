@@ -308,3 +308,9 @@ b.m-over {
     gap: 4px;
   }
 }
+
+/* 6d-3a: on your trade block */
+.tr-block {
+  font-style: normal;
+  color: #ff9f43;
+}

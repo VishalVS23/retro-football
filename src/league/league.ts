@@ -17,6 +17,7 @@ import { isTalk, type Talk } from '../finance/negotiation';
 import { sanitizeFa, type FreeAgency, type TeamPlan } from '../finance/freeAgency';
 import { sanitizeDepth } from './depth';
 import type { DraftPick } from '../finance/trades';
+import { sanitizeOffers, type TradeOffer } from '../finance/tradeOffers';
 
 export interface Team extends TeamDef {
   id: number;
@@ -34,6 +35,8 @@ export interface Team extends TeamDef {
   plan?: TeamPlan;
   /** The user's depth chart: player order per position (missing = best first). See depth.ts. */
   depth?: Partial<Record<Position, number[]>>;
+  /** 6d-3a: the user's trade block (player ids; AI teams may make offers for them). */
+  block?: number[];
 }
 
 export interface League {
@@ -50,6 +53,8 @@ export interface League {
   fa?: FreeAgency;
   /** 6d: draft picks for the next TRADE.pickYears drafts and who owns them (trades.ts). */
   picks?: DraftPick[];
+  /** 6d-3a: trade offers to the user (tradeOffers.ts). */
+  offers?: TradeOffer[];
 }
 
 /** League generation tuning (not on-field feel, so it lives here rather than in feel.ts). */
@@ -282,6 +287,8 @@ export function sanitizeLeague(raw: unknown): League | null {
   for (const t of l.teams) sanitizeDepth(t, n);
   const okTeam = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) < l.teams!.length;
   if (l.picks !== undefined) l.picks = Array.isArray(l.picks) ? l.picks.filter((p) => p && Number.isInteger(p.year) && Number.isInteger(p.round) && okTeam(p.from) && okTeam(p.owner)) : [];
+  for (const t of l.teams) if (t.block !== undefined) t.block = Array.isArray(t.block) ? t.block.filter(okId) : [];
+  if (l.offers !== undefined) l.offers = sanitizeOffers(l.offers, n, l.teams.length);
   for (const t of l.teams) if (t.plan !== undefined && t.plan !== 'contend' && t.plan !== 'retool' && t.plan !== 'rebuild') delete t.plan;
   const user = l.userTeamId;
   if (!(user === null || (typeof user === 'number' && Number.isInteger(user) && user >= 0 && user < l.teams.length))) return null;

@@ -23,6 +23,8 @@ export interface TradeItem {
   label: string;
   sub: string;
   starter?: boolean;
+  /** 6d-3a: on your trade block. */
+  block?: boolean;
   /** A few season stats (players). */
   stats?: string;
 }
@@ -52,6 +54,8 @@ export interface TradeScreenOptions {
   userTeamId: number;
   /** A note under the title (when the window closes). */
   note: string;
+  /** 6d-3a: your trade block, as a line on the team list (null = empty). */
+  block?: string | null;
   start?: { team: number; get?: string[]; give?: string[] };
   /** A player's profile (tap his row); the scene reopens the trade screen with this draft afterwards. */
   onPlayer?: (playerId: number, draft: TradeDraft) => void;
@@ -95,7 +99,7 @@ export function openTradeScreen(o: TradeScreenOptions) {
    */
   const itemRow = (x: TradeItem, box: string, act: string, on: boolean) => {
     const player = x.id[0] === 'p' && !!o.onPlayer;
-    const body = `<span class="tr-ilabel">${esc(x.label)}${x.starter ? ' <b>STARTER</b>' : ''}</span><span class="tr-isub">${esc(x.sub)}</span>${x.stats ? `<span class="tr-istats">${esc(x.stats)}</span>` : ''}`;
+    const body = `<span class="tr-ilabel">${esc(x.label)}${x.starter ? ' <b>STARTER</b>' : ''}${x.block ? ' <i class="tr-block">BLOCK</i>' : ''}</span><span class="tr-isub">${esc(x.sub)}</span>${x.stats ? `<span class="tr-istats">${esc(x.stats)}</span>` : ''}`;
     return `<div class="tr-item${on ? ' on' : ''}">
       <button type="button" class="tr-ibody" ${player ? `data-info="${x.id.slice(1)}"` : act}>${body}${player ? '<span class="tr-more">PROFILE &gt;</span>' : ''}</button>
       <button type="button" class="tr-x" ${act}>${box}</button></div>`;
@@ -104,6 +108,7 @@ export function openTradeScreen(o: TradeScreenOptions) {
   const teamList = () => `
     <div class="tr-head"><div class="tr-title">TRADES · PICK A TEAM</div><button type="button" class="tr-btn red" data-act="close">&lt; BACK</button></div>
     <div class="tr-note">${esc(o.note)}</div>
+    <div class="tr-note">${o.block ? `YOUR TRADE BLOCK: ${esc(o.block)}` : "YOUR TRADE BLOCK IS EMPTY (PUT PLAYERS ON IT FROM THEIR CONTRACT TAB: TEAMS MAY SEND OFFERS)."}</div>
     <div class="tr-teams">${o.teams
       .filter((t) => t.id !== me)
       .map(

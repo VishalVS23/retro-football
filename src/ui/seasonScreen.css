@@ -676,3 +676,41 @@
   text-align: center;
   color: var(--ss-dim);
 }
+
+/* 6d-3a: trade offers in the inbox */
+.ss-offer {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 2px dashed #3a4a6b;
+}
+.ss-offer.done {
+  font-size: 9px;
+  color: #b8c3d9;
+  line-height: 1.6;
+}
+.ss-offerview {
+  font-size: 9px;
+  margin-bottom: 6px;
+}
+.ss-offernote {
+  font-size: 8px;
+  color: #b8c3d9;
+  margin-bottom: 6px;
+}
+.ss-ov.good {
+  color: #6be675;
+}
+.ss-ov.fair {
+  color: #ffd75e;
+}
+.ss-ov.bad {
+  color: #ff6b6b;
+}
+.ss-btn.red {
+  background: #d9443b;
+  color: #fff;
+}
+
+.ss-offer .ss-btns {
+  flex-wrap: wrap;
+}

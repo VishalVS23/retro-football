@@ -3,6 +3,7 @@
  */
 import { fullName, type Player } from '../players/player';
 import { canDemote, canPromote } from './practice';
+import { onBlock } from './tradeOffers';
 import { canTag, dealGrade, type DealGrade, type Grade, type TagCheck } from './negotiation';
 import { AGENCIES, agencyOf, mainPriority, PRIORITY_WORDS, STYLE_WORDS, type Ask } from './agents';
 import type { Position } from '../players/positions';
@@ -149,6 +150,8 @@ export interface ContractView {
   /** 6c-3a (your team): move him up from / down to the practice squad (null = not shown). */
   promote: ReleaseCheck | null;
   demote: ReleaseCheck | null;
+  /** 6d-3a (your team, active roster): on the trade block? (null = not shown) */
+  block: boolean | null;
 }
 
 export function contractView(
@@ -196,5 +199,6 @@ export function contractView(
     grade: rows.length ? dealGrade(p, rows.reduce((a, r) => a + r.capHit, 0) / rows.length, rows.length, year) : null,
     promote: releaseAllowed && league.teams[teamId].practice.includes(playerId) ? canPromote(league, teamId, playerId, year) : null,
     demote: releaseAllowed && league.teams[teamId].roster.includes(playerId) ? canDemote(league, teamId, playerId, year) : null,
+    block: releaseAllowed && league.teams[teamId].roster.includes(playerId) ? onBlock(league, teamId, playerId) : null,
   };
 }

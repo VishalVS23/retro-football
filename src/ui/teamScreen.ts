@@ -57,6 +57,8 @@ export interface TeamScreenOptions {
     onSignAsks?: (playerIds: number[]) => string;
     /** 6c-3a: moves him up from / down to the practice squad (the screen is then opened again by the caller). */
     onMove?: (playerId: number, kind: 'promote' | 'demote') => void;
+    /** 6d-3a: puts him on / takes him off the trade block (the screen is then drawn again). */
+    onBlock?: (playerId: number) => void;
   };
 }
 
@@ -279,12 +281,23 @@ function contractHtml(c: ContractView | null, confirm: boolean, tagConfirm = fal
           : ''
       }
     </div>
+    ${blockHtml(c)}
     ${moveHtml(c)}
     <div class="ts-section">
       <div class="ts-h">IF RELEASED NOW</div>
       <div class="ts-text">DEAD MONEY ${money(c.dead)} ON THIS SEASON&#39;S CAP. THIS SEASON IT ${saved}.</div>
       ${release}
     </div>`;
+}
+
+/** 6d-3a: the trade block switch (your active players). */
+function blockHtml(c: ContractView): string {
+  if (c.block === null) return '';
+  const note = c.block
+    ? 'HE IS ON THE TRADE BLOCK. TEAMS THAT WANT HIM MAY SEND OFFERS TO YOUR INBOX AFTER EACH WEEK (WHILE TRADING IS OPEN).'
+    : 'PUT HIM ON THE TRADE BLOCK AND TEAMS THAT WANT HIM MAY SEND OFFERS TO YOUR INBOX AFTER EACH WEEK (WHILE TRADING IS OPEN).';
+  return `<div class="ts-section"><div class="ts-h">TRADE BLOCK</div><div class="ts-text">${note}</div>
+    <button type="button" class="ts-negotiate" data-act="block">${c.block ? 'TAKE OFF THE TRADE BLOCK' : 'PUT ON THE TRADE BLOCK'}</button></div>`;
 }
 
 /** 6c-3a: PROMOTE (practice squad -> active) / MOVE TO PRACTICE (active -> practice squad). */
@@ -542,6 +555,12 @@ export function openTeamScreen(o: TeamScreenOptions) {
       tagConfirm = false;
       keepScroll = true;
       o.finance.onTag(player.player.id);
+      render();
+      return;
+    }
+    if (act === 'block' && player && o.finance?.onBlock) {
+      keepScroll = true;
+      o.finance.onBlock(player.player.id);
       render();
       return;
     }

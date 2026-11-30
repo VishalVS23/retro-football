@@ -70,8 +70,28 @@ export interface SeasonScreenOptions {
   fa?: FaScreen;
   /** 6d-2: the trade screen (missing = the trade window is closed). */
   onTrades?: () => void;
-  /** Open on this view (e.g. back to the free agents after an offer). */
-  startView?: 'fa';
+  /** 6d-3a: trade offers in the inbox: where each stands and its buttons. */
+  offers?: {
+    info: (offerId: number) => OfferInfo | null;
+    onAccept: (offerId: number) => void;
+    onOpen: (offerId: number) => void;
+    onDecline: (offerId: number) => void;
+  };
+  /** Open on this view (e.g. back to the free agents after an offer, or a message in the inbox). */
+  startView?: 'fa' | 'inbox';
+  /** With startView 'inbox': this message open. */
+  startNews?: number;
+}
+
+/** 6d-3a: a trade offer as the inbox shows it. */
+export interface OfferInfo {
+  state: 'pending' | 'accepted' | 'declined' | 'expired';
+  /** The assistant GM (pending only): words and a class key good / fair / bad. */
+  view?: { words: string; key: string };
+  /** Why it can't be accepted right now (e.g. roster full), or a line after accepting. */
+  problem?: string | null;
+  /** When it runs out. */
+  expires?: string;
 }
 
 /** 6c-2: one free agent in the list. */
@@ -169,7 +189,7 @@ const pctText = (p: number) => (p >= 1 ? '1.000' : p.toFixed(3).replace(/^0/, ''
 export function openSeasonScreen(o: SeasonScreenOptions) {
   closeSeasonScreen();
   const faOpen = o.fa?.phase === 'open' || o.fa?.phase === 'season';
-  let view: View = o.startView && faOpen ? o.startView : 'season';
+  let view: View = o.startView === 'inbox' && o.news ? 'inbox' : o.startView === 'fa' && faOpen ? 'fa' : 'season';
   let conf = o.teams[o.userTeamId].conference;
   let weekDetail: number | null = null;
   let busy = false;
@@ -180,7 +200,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
   let sortFlip = false;
   let statsData: SeasonStatsData | null = null;
   // INBOX (5a): the open message (null = the list).
-  let newsItem: number | null = null;
+  let newsItem: number | null = o.startView === 'inbox' && o.startNews !== undefined ? o.startNews : null;
   let news = o.news?.store ?? null;
   const s = o.season;
   const rows = standingRows(s, o.teams);
@@ -510,6 +530,26 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
   const newsWeek = (x: NewsItem) => (x.week === 0 ? 'PRE' : roundOfWeek(x.week) ? ['WC', 'DIV', 'CONF', 'FINAL'][roundOfWeek(x.week) - 1] : `WK ${x.week}`);
   const unread = () => (news ? unreadCount(news) : 0);
 
+  /** 6d-3a: a trade offer's buttons (pending) or how it ended. */
+  const offerHtml = (id: number) => {
+    const info = o.offers?.info(id);
+    if (!info) return '';
+    if (info.state !== 'pending') {
+      const words = { accepted: 'YOU ACCEPTED THIS TRADE.', declined: 'YOU DECLINED THIS OFFER.', expired: 'THIS OFFER HAS EXPIRED.' }[info.state];
+      return `<div class="ss-offer done">${words}${info.problem ? ` ${esc(info.problem)}` : ''}</div>`;
+    }
+    return `<div class="ss-offer">
+        ${info.view ? `<div class="ss-offerview">ASSISTANT GM: <span class="ss-ov ${esc(info.view.key)}">${esc(info.view.words)}</span></div>` : ''}
+        ${info.expires ? `<div class="ss-offernote">${esc(info.expires)}</div>` : ''}
+        ${info.problem ? `<div class="ss-note warn">${esc(info.problem)}</div>` : ''}
+        <div class="ss-btns">
+          <button type="button" class="ss-btn go" data-offer="accept" data-oid="${id}"${info.problem ? ' disabled' : ''}>ACCEPT</button>
+          <button type="button" class="ss-btn sim" data-offer="open" data-oid="${id}">OPEN IN TRADE SCREEN</button>
+          <button type="button" class="ss-btn red" data-offer="decline" data-oid="${id}">DECLINE</button>
+        </div>
+      </div>`;
+  };
+
   const inboxView = () => {
     if (!news) return '<div class="ss-note">NO NEWS YET.</div>';
     const open = newsItem !== null ? news.items.find((x) => x.id === newsItem) : undefined;
@@ -520,7 +560,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
           <div class="ss-meta">SEASON ${open.year} · ${open.week === 0 ? 'PRESEASON' : weekName(open.week)}</div>
           <div class="ss-title">${newsText(open.title, false).toUpperCase()}</div>
           ${open.body.map((b) => `<p>${newsText(b, true)}</p>`).join('')}
-          ${box}
+          ${box}${open.offerId !== undefined ? offerHtml(open.offerId) : ''}
         </div>`;
     }
     const list = [...news.items].reverse();
@@ -588,6 +628,15 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
       newsItem = null;
       render();
       main.scrollTop = 0;
+      return;
+    }
+    const offerBtn = target.closest<HTMLElement>('[data-offer]');
+    if (offerBtn && o.offers && !(offerBtn as HTMLButtonElement).disabled) {
+      const id = Number(offerBtn.dataset.oid);
+      const k = offerBtn.dataset.offer;
+      if (k === 'accept') o.offers.onAccept(id);
+      else if (k === 'open') o.offers.onOpen(id);
+      else o.offers.onDecline(id);
       return;
     }
     const item = target.closest<HTMLElement>('[data-news]');

@@ -16,7 +16,7 @@ import type { BoxScore } from '../league/boxScore';
 import { readGame, writeRecap } from './recap';
 import { emptyRecords, sanitizeRecords, weekMilestones, type RecordBook } from './milestones';
 
-export type NewsKind = 'roundup' | 'potw' | 'race' | 'playoffs' | 'champion' | 'preview' | 'recap' | 'milestone' | 'contracts';
+export type NewsKind = 'roundup' | 'potw' | 'race' | 'playoffs' | 'champion' | 'preview' | 'recap' | 'milestone' | 'contracts' | 'trade';
 
 export interface NewsItem {
   id: number;
@@ -33,6 +33,8 @@ export interface NewsItem {
   read?: boolean;
   /** A game it's about (BOX SCORE button). */
   gameId?: number;
+  /** 6d-3a: a trade offer to the user (ACCEPT / OPEN IN TRADE SCREEN / DECLINE). */
+  offerId?: number;
 }
 
 export interface NewsStore {
@@ -454,6 +456,11 @@ export function contractReply(store: NewsStore, year: number, week: number, titl
   return add(store, [{ year, week, kind: 'contracts', title, body, mine: true }]);
 }
 
+/** 6d-3a: a trade offer to the user (the inbox shows its buttons while it's pending). */
+export function offerNews(store: NewsStore, year: number, week: number, offerId: number, title: string, body: string[]): NewsStore {
+  return add(store, [{ year, week, kind: 'trade', title, body, mine: true, offerId }]);
+}
+
 /** Keep this season and last (older news goes, so the save doesn't grow forever). */
 export function pruneNews(store: NewsStore, year: number): NewsStore {
   return {
@@ -474,7 +481,7 @@ export function markRead(store: NewsStore, id: number | 'all'): NewsStore {
   return { ...store, items: store.items.map((x) => (id === 'all' || x.id === id ? (x.read ? x : { ...x, read: true }) : x)) };
 }
 
-const KINDS: NewsKind[] = ['roundup', 'potw', 'race', 'playoffs', 'champion', 'preview', 'recap', 'milestone', 'contracts'];
+const KINDS: NewsKind[] = ['roundup', 'potw', 'race', 'playoffs', 'champion', 'preview', 'recap', 'milestone', 'contracts', 'trade'];
 
 /** A damaged or missing store (old save) = an empty one; bad items are dropped. */
 export function sanitizeNews(v: unknown): NewsStore {
