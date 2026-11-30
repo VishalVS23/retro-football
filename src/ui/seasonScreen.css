@@ -718,3 +718,48 @@
 .ss-card .ss-btns {
   flex-wrap: wrap;
 }
+
+/* 7a: draft prospects */
+.ss-pr {
+  display: grid;
+  grid-template-columns: 22px 22px minmax(0, 1fr) 46px 70px 70px 70px 34px;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 4px 6px;
+  font: inherit;
+  font-size: 8px;
+  text-align: left;
+  color: inherit;
+  background: var(--ss-card);
+  border: 2px solid var(--ss-navy);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.ss-pr small {
+  display: block;
+  margin-top: 2px;
+  line-height: 1.6;
+  font-size: 7px;
+  color: var(--ss-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ss-prr {
+  font-size: 7px;
+  color: var(--ss-dim);
+  white-space: nowrap;
+}
+.ss-prround {
+  text-align: right;
+  color: var(--ss-gold);
+}
+@media (max-width: 720px) {
+  .ss-pr {
+    grid-template-columns: 18px 20px minmax(0, 1fr) 64px 64px 64px 28px;
+    gap: 4px;
+  }
+  .ss-pr .ss-fastars {
+    display: none;
+  }
+}

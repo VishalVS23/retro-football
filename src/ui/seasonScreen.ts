@@ -79,8 +79,10 @@ export interface SeasonScreenOptions {
     onOpen: (offerId: number) => void;
     onDecline: (offerId: number) => void;
   };
+  /** 7a: the draft class as your scouts see it. */
+  prospects?: ProspectsScreen;
   /** Open on this view (e.g. back to the free agents after an offer, or a message in the inbox). */
-  startView?: 'fa' | 'inbox';
+  startView?: 'fa' | 'inbox' | 'prospects';
   /** With startView 'inbox': this message open. */
   startNews?: number;
 }
@@ -134,6 +136,33 @@ export interface FaScreen {
   onPlayer: (id: number) => void;
 }
 
+/** 7a: one prospect in the list. */
+export interface ProspectRow {
+  id: number;
+  /** Board rank, 1 = first. */
+  rank: number;
+  name: string;
+  pos: string;
+  age: number;
+  school: string;
+  stars: number;
+  /** Three key ratings as ranges, e.g. "SPD 9-17". */
+  ranges: string[];
+  /** e.g. "R1" / "UDFA". */
+  round: string;
+}
+export interface ProspectsScreen {
+  /** e.g. "SEASON 2 DRAFT". */
+  title: string;
+  /** e.g. "AN AVERAGE CLASS · DEEP AT RB · THIN AT CB". */
+  outlook: string;
+  rows: () => ProspectRow[];
+  onPlayer: (id: number) => void;
+}
+/** 7a: the prospects view's filter (kept while the screen reopens). */
+let prPos = 'ALL';
+const PR_POS = ['ALL', 'QB', 'RB', 'WR', 'TE', 'OL', 'DL', 'LB', 'CB', 'S', 'K/P'];
+
 /** 6c-2: the free agents view's filter (kept while the screen reopens). */
 let faPos = 'ALL';
 const FA_POS = ['ALL', 'MINE', 'QB', 'RB', 'WR', 'TE', 'OL', 'DL', 'LB', 'CB', 'S', 'K/P'];
@@ -155,7 +184,7 @@ export interface SeasonStatsData {
   teams: TeamTotals[];
 }
 
-type View = 'season' | 'inbox' | 'standings' | 'schedule' | 'stats' | 'playoffs' | 'fa';
+type View = 'season' | 'inbox' | 'standings' | 'schedule' | 'stats' | 'playoffs' | 'fa' | 'prospects';
 type TeamSort = 'pf' | 'pa' | 'yds' | 'alw' | 'to' | 'sck';
 function per(total: number, games: number) {
   return games ? total / games : 0;
@@ -191,7 +220,8 @@ const pctText = (p: number) => (p >= 1 ? '1.000' : p.toFixed(3).replace(/^0/, ''
 export function openSeasonScreen(o: SeasonScreenOptions) {
   closeSeasonScreen();
   const faOpen = o.fa?.phase === 'open' || o.fa?.phase === 'season';
-  let view: View = o.startView === 'inbox' && o.news ? 'inbox' : o.startView === 'fa' && faOpen ? 'fa' : 'season';
+  let view: View =
+    o.startView === 'inbox' && o.news ? 'inbox' : o.startView === 'fa' && faOpen ? 'fa' : o.startView === 'prospects' && o.prospects ? 'prospects' : 'season';
   let conf = o.teams[o.userTeamId].conference;
   let weekDetail: number | null = null;
   let busy = false;
@@ -288,6 +318,32 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
       <div class="ss-note">${fa.note ? esc(fa.note) : "ASK = WHAT HE WANTS FROM YOU A SEASON. TEAMS = OTHER TEAMS WITH AN OFFER OUT (YOU DON'T SEE HOW MUCH)."}</div>
       <div class="ss-falist">${rows || '<div class="ss-note">NOBODY HERE.</div>'}</div>${more}
       ${fa.phase === 'open' ? `<div class="ss-btns"><button type="button" class="ss-btn go" data-act="nextday">${fa.day === fa.days ? 'FINISH FREE AGENCY' : 'NEXT DAY'} &gt;</button></div>` : ''}`;
+  };
+
+  /** 7a: the draft class, board order (what your scouts know), filter by position. */
+  const prospectsView = () => {
+    const pr = o.prospects!;
+    const list = pr.rows().filter((r) => prPos === 'ALL' || (prPos === 'K/P' ? r.pos === 'K' || r.pos === 'P' : r.pos === prPos));
+    const rowsHtml = list
+      .slice(0, FA_SHOW)
+      .map(
+        (r) => `<button type="button" class="ss-pr" data-prospect="${r.id}">
+          <span class="ss-rank">${r.rank}</span>
+          <span class="ss-lpos">${esc(r.pos)}</span>
+          <span class="ss-faname">${esc(r.name)}<small>${r.age} · ${esc(r.school.toUpperCase())}</small></span>
+          <span class="ss-fastars">${starText(r.stars)}</span>
+          ${r.ranges.map((x) => `<span class="ss-prr">${esc(x)}</span>`).join('')}
+          <span class="ss-prround">${esc(r.round)}</span>
+        </button>`,
+      )
+      .join('');
+    const more = list.length > FA_SHOW ? `<div class="ss-note">THE TOP ${FA_SHOW} OF ${list.length} SHOWN. PICK A POSITION TO SEE MORE.</div>` : '';
+    return `
+      <div class="ss-head"><div class="ss-title">DRAFT PROSPECTS · ${esc(pr.title)}</div></div>
+      <div class="ss-note">${esc(pr.outlook)}</div>
+      <div class="ss-cats">${PR_POS.map((p) => `<button type="button" class="ss-chip${prPos === p ? ' on' : ''}" data-prpos="${p}">${p}</button>`).join('')}</div>
+      <div class="ss-note">RATINGS ARE RANGES: WHAT YOUR SCOUTS KNOW, NOT THE TRUTH. THE BOARD AND ROUNDS ARE THEIR GUESS. TAP A PLAYER FOR HIS FULL REPORT.</div>
+      <div class="ss-falist">${rowsHtml || '<div class="ss-note">NOBODY HERE.</div>'}</div>${more}`;
   };
 
   const seasonView = () => {
@@ -606,6 +662,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
         ${o.stats ? '<button type="button" class="ss-nav" data-view="stats">STATS</button>' : ''}
         ${faOpen ? '<button type="button" class="ss-nav" data-view="fa">FREE AGENTS</button>' : ''}
         ${o.onTrades ? '<button type="button" class="ss-nav" data-act="trades">TRADES</button>' : ''}
+        ${o.prospects ? '<button type="button" class="ss-nav" data-view="prospects">PROSPECTS</button>' : ''}
         <button type="button" class="ss-nav" data-act="team">TEAM</button>
       </nav>
       <main class="ss-main"></main>
@@ -619,7 +676,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
       badge.textContent = n ? String(n) : '';
       badge.hidden = !n;
     }
-    main.innerHTML = view === 'inbox' ? inboxView() : view === 'season' ? seasonView() : view === 'standings' ? standingsView() : view === 'stats' ? statsView() : view === 'playoffs' ? playoffsView() : view === 'fa' ? faView() : scheduleView();
+    main.innerHTML = view === 'inbox' ? inboxView() : view === 'season' ? seasonView() : view === 'standings' ? standingsView() : view === 'stats' ? statsView() : view === 'playoffs' ? playoffsView() : view === 'fa' ? faView() : view === 'prospects' ? prospectsView() : scheduleView();
     main.querySelectorAll<HTMLButtonElement>('.ss-btn').forEach((b) => (b.disabled = busy));
   };
   const act = (a: string | undefined) => {
@@ -696,6 +753,17 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
       o.fa?.onPlayer(Number(faBtn.dataset.fa));
       return;
     }
+    const prBtn = target.closest<HTMLElement>('[data-prospect]');
+    if (prBtn) {
+      o.prospects?.onPlayer(Number(prBtn.dataset.prospect));
+      return;
+    }
+    const prPosBtn = target.closest<HTMLElement>('[data-prpos]');
+    if (prPosBtn) {
+      prPos = prPosBtn.dataset.prpos!;
+      render();
+      return;
+    }
     const posBtn = target.closest<HTMLElement>('[data-fapos]');
     if (posBtn) {
       faPos = posBtn.dataset.fapos!;
@@ -748,7 +816,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
   // No key reaches the game underneath while this is open.
   const onKey = (e: KeyboardEvent) => {
     if ((e.target as HTMLElement | null)?.closest?.('input, select, textarea')) return; // ⚙ panel
-    if (document.getElementById('team-screen') || document.getElementById('box-score') || document.getElementById('contract-sheet')) return; // a screen on top handles its own keys
+    if (document.getElementById('team-screen') || document.getElementById('box-score') || document.getElementById('contract-sheet') || document.getElementById('prospect-card')) return; // a screen on top handles its own keys
     e.stopImmediatePropagation();
     if (e.type === 'keydown' && e.key === 'Enter' && (view === 'season' || view === 'fa')) {
       e.preventDefault();

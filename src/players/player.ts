@@ -40,6 +40,10 @@ export interface Player {
   faSince?: number;
   /** 6c: the season after which he retired (no team, not in the free-agent pool). */
   retired?: number;
+  /** 7a: the draft he's waiting for (a college prospect: on no team, not a free agent). */
+  prospect?: number;
+  /** 7a: his college (index into COLLEGES in league/colleges.ts). */
+  college?: number;
 }
 
 export const clampAttr = (v: number) => Math.min(ATTR_MAX, Math.max(ATTR_MIN, Math.round(v)));

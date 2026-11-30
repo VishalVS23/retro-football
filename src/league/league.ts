@@ -18,6 +18,7 @@ import { sanitizeFa, type FreeAgency, type TeamPlan } from '../finance/freeAgenc
 import { sanitizeDepth } from './depth';
 import type { DraftPick } from '../finance/trades';
 import { sanitizeOffers, type TradeOffer } from '../finance/tradeOffers';
+import { sanitizeDraftClass, type DraftClass } from './draftClass';
 
 export interface Team extends TeamDef {
   id: number;
@@ -57,6 +58,8 @@ export interface League {
   offers?: TradeOffer[];
   /** 6d-3b: players the rumours say are being shopped (league trades try them first). */
   shopping?: number[];
+  /** 7a: the college class for the next draft (draftClass.ts). */
+  draftClass?: DraftClass;
 }
 
 /** League generation tuning (not on-field feel, so it lives here rather than in feel.ts). */
@@ -292,6 +295,11 @@ export function sanitizeLeague(raw: unknown): League | null {
   for (const t of l.teams) if (t.block !== undefined) t.block = Array.isArray(t.block) ? t.block.filter(okId) : [];
   if (l.offers !== undefined) l.offers = sanitizeOffers(l.offers, n, l.teams.length);
   if (l.shopping !== undefined) l.shopping = Array.isArray(l.shopping) ? l.shopping.filter(okId) : [];
+  if (l.draftClass !== undefined) {
+    const cls = sanitizeDraftClass(l.draftClass, n);
+    if (cls) l.draftClass = cls;
+    else delete l.draftClass;
+  }
   for (const t of l.teams) if (t.plan !== undefined && t.plan !== 'contend' && t.plan !== 'retool' && t.plan !== 'rebuild') delete t.plan;
   const user = l.userTeamId;
   if (!(user === null || (typeof user === 'number' && Number.isInteger(user) && user >= 0 && user < l.teams.length))) return null;

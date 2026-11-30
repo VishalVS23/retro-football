@@ -196,8 +196,14 @@ import { closeContractSheet, openContractSheet, type SheetResult } from '../ui/c
 import { canRelease, capFor, capHit, capSheet, yearsLeft, ensureContracts, fillRosters, money, releasePlayer, startContractYear } from '../finance/contracts';
 import { askFor, bidRoom, FA, teamPlans, inSeasonCheck, inSeasonOpen, inSeasonPrice, PLAN_WORDS, signInSeason, finishFreeAgency, interest, isOver as faOver, nextDay, openFreeAgency, placeBid, roleOn, withdrawBid, type FaContext, type FaEvent } from '../finance/freeAgency';
 import { GRADE_SHORT } from '../finance/negotiation';
-import { stars as ratingStars } from '../players/display';
-import { ACTIVE_MAX, type Position } from '../players/positions';
+import { ATTR_SHORT, CARD_ATTRS, keyAttributes, stars as ratingStars } from '../players/display';
+import { classOutlook, classProspects, ensureDraftClass } from '../league/draftClass';
+import { SCOUT, attrRange, boardOrder, knowledgeWords, projectedRound, ratingEstimate, roundText, starEstimate } from '../league/prospects';
+import { collegeText } from '../league/colleges';
+import { closeProspectCard, openProspectCard } from '../ui/prospectCard';
+import type { ProspectRow, ProspectsScreen } from '../ui/seasonScreen';
+import { ATTRIBUTE_NAMES, PHYSICAL, type AttributeKey } from '../players/attributes';
+import { ACTIVE_MAX, POSITION_NAMES, type Position } from '../players/positions';
 import { isManual, moveInDepth, resetDepth } from '../league/depth';
 import { answerTrade, askingPackage, checkTrade, ensurePicks, executeTrade, FAIR_WORDS, fairness, pickId, TRADE_DEADLINE_WEEK, tradeCtx, tradeSummary, tradeWindowOpen, type Trade } from '../finance/trades';
 import { closeTradeScreen, openTradeScreen, type TradeDraft, type TradeItem } from '../ui/tradeScreen';
@@ -2507,7 +2513,9 @@ export class FieldScene extends Phaser.Scene {
         league.teams.forEach((t) => (t.plan ??= plans[t.id]));
         void setLeague(league);
       }
-      if (ensureContracts(league, save.seed, this.season.year) || picks) void setLeague(league);
+      // 7a: the college class for the next draft (a new league, an older save).
+      const draftClass = ensureDraftClass(league, save.seed, this.season.year);
+      if (ensureContracts(league, save.seed, this.season.year) || picks || draftClass) void setLeague(league);
       // 5c: the league's story (the old league folded; its records live on), once per save.
       const told = loreNews(this.news, this.season.year);
       if (told !== this.news) {
@@ -3176,6 +3184,7 @@ export class FieldScene extends Phaser.Scene {
     closeChooseTeam();
     closeBoxScore();
     closeTradeScreen();
+    closeProspectCard();
     this.kickMeter?.classList.remove('show');
     this.state = 'gameOver'; // nothing on the field reacts while the season screen is up
     this.seasonGameId = null;
@@ -3229,6 +3238,8 @@ export class FieldScene extends Phaser.Scene {
         l.shopping = [];
         this.refreshOffers(200);
         this.leagueTrades('offseason', 301);
+        // 7a: a new college class for the draft after this season.
+        ensureDraftClass(l, this.saveSeed, next.year);
         void setLeague(l);
         void setSeason(next, this.leagueStats, this.news);
         this.openSeason();
@@ -3280,6 +3291,8 @@ export class FieldScene extends Phaser.Scene {
         },
       },
       pastSeasons: this.leagueStats.seasons ?? [],
+      // 7a: the draft class.
+      ...(this.prospectsScreen() && { prospects: this.prospectsScreen() }),
       stats: () => this.seasonStats(),
       onPlayer: (id) => {
         const team = l.teams.find((t) => t.roster.includes(id) || t.practice.includes(id));
@@ -3743,6 +3756,87 @@ export class FieldScene extends Phaser.Scene {
       onNextDay: () => this.faNextDay(),
       onPlayer: (id) => this.openFaSheet(id),
     };
+  }
+
+  /** 7a: how well the user's scouts know a prospect (7b: scouting raises it). */
+  private knowledgeOf(_p: Player): number {
+    return SCOUT.basicKnowledge;
+  }
+
+  /** 7a: the draft class as the user's scouts see it: their board, best first. */
+  private prospectBoard(): Player[] {
+    const l = this.league;
+    return l ? boardOrder(classProspects(l), (p) => this.knowledgeOf(p)) : [];
+  }
+
+  /** 7a: the PROSPECTS view on the season screen. */
+  private prospectsScreen(): ProspectsScreen | undefined {
+    const cls = this.league?.draftClass;
+    if (!cls) return undefined;
+    const o = classOutlook(cls);
+    const outlook = [`${o.overall === 'AVERAGE' ? 'AN' : 'A'} ${o.overall} CLASS`, o.deep.length ? `DEEP AT ${o.deep.join(', ')}` : '', o.thin.length ? `THIN AT ${o.thin.join(', ')}` : '']
+      .filter(Boolean)
+      .join(' · ');
+    let rows: ProspectRow[] | undefined;
+    return {
+      title: `SEASON ${cls.year} DRAFT`,
+      outlook: `${outlook}. DRAFTED AFTER SEASON ${cls.year - 1}.`,
+      rows: () =>
+        (rows ??= this.prospectBoard().map((p, i) => {
+          const k = this.knowledgeOf(p);
+          const r = projectedRound(i);
+          return {
+            id: p.id,
+            rank: i + 1,
+            name: `${p.firstName[0]}. ${p.lastName}`.toUpperCase(),
+            pos: p.position,
+            age: p.age,
+            school: collegeText(p.college).school,
+            stars: starEstimate(p, k).stars,
+            ranges: CARD_ATTRS[p.position].map((a) => {
+              const [lo, hi] = attrRange(p, a, k);
+              return `${ATTR_SHORT[a]} ${lo === hi ? lo : `${lo}-${hi}`}`;
+            }),
+            round: r ? `R${r}` : 'UDFA',
+          };
+        })),
+      onPlayer: (id) => this.openProspect(id),
+    };
+  }
+
+  /** 7a: one prospect's card (on top of the season screen). */
+  private openProspect(id: number) {
+    const l = this.league;
+    const p = l?.players[id];
+    if (!l || !p || p.prospect === undefined) return;
+    const rank = this.prospectBoard().findIndex((x) => x.id === id);
+    const k = this.knowledgeOf(p);
+    const col = collegeText(p.college);
+    const attr = (key: AttributeKey) => {
+      const [lo, hi] = attrRange(p, key, k);
+      return { label: ATTRIBUTE_NAMES[key].toUpperCase(), lo, hi };
+    };
+    const keys = keyAttributes(p.position);
+    const est = ratingEstimate(p, k);
+    openProspectCard({
+      name: `${p.firstName} ${p.lastName}`,
+      pos: p.position,
+      posName: POSITION_NAMES[p.position],
+      age: p.age,
+      school: col.school,
+      conference: col.conference,
+      region: col.region,
+      draft: `SEASON ${p.prospect} DRAFT`,
+      rank: rank + 1,
+      round: roundText(projectedRound(rank)),
+      stars: starEstimate(p, k),
+      rating: { lo: est.lo, hi: est.hi },
+      knowledge: k,
+      knowledgeWords: knowledgeWords(k),
+      key: keys.map(attr),
+      other: [{ title: 'PHYSICAL', rows: PHYSICAL.filter((x) => !keys.includes(x)).map(attr) }],
+      onClose: () => {},
+    });
   }
 
   private faRows(): FaRow[] {
