@@ -52,6 +52,8 @@ export interface Season {
   places: number[];
   /** 4e: each conference's playoff seeds (team ids, 1 seed first), once the playoffs start. */
   seeds?: number[][];
+  /** 6d-3b: deadline day after week 8: the hour going on (1-5), 6 = over. */
+  deadlineHour?: number;
 }
 
 const PAIRINGS: [number, number][][] = [
@@ -508,5 +510,6 @@ export function sanitizeSeason(raw: unknown, teamCount: number): Season | null {
   if (Array.isArray(s.seeds) && s.seeds.length === 2 && s.seeds.every((c) => Array.isArray(c) && c.length === 6 && c.every((t) => int(t, 0, teamCount - 1))))
     out.seeds = (s.seeds as number[][]).map((c) => [...c]);
   else if (games.some((g) => g.round)) return null; // playoff games without seeds: damaged
+  if (int(s.deadlineHour, 1, 6)) out.deadlineHour = s.deadlineHour as number;
   return out;
 }

@@ -714,3 +714,7 @@
 .ss-offer .ss-btns {
   flex-wrap: wrap;
 }
+
+.ss-card .ss-btns {
+  flex-wrap: wrap;
+}

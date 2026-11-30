@@ -55,6 +55,8 @@ export interface League {
   picks?: DraftPick[];
   /** 6d-3a: trade offers to the user (tradeOffers.ts). */
   offers?: TradeOffer[];
+  /** 6d-3b: players the rumours say are being shopped (league trades try them first). */
+  shopping?: number[];
 }
 
 /** League generation tuning (not on-field feel, so it lives here rather than in feel.ts). */
@@ -289,6 +291,7 @@ export function sanitizeLeague(raw: unknown): League | null {
   if (l.picks !== undefined) l.picks = Array.isArray(l.picks) ? l.picks.filter((p) => p && Number.isInteger(p.year) && Number.isInteger(p.round) && okTeam(p.from) && okTeam(p.owner)) : [];
   for (const t of l.teams) if (t.block !== undefined) t.block = Array.isArray(t.block) ? t.block.filter(okId) : [];
   if (l.offers !== undefined) l.offers = sanitizeOffers(l.offers, n, l.teams.length);
+  if (l.shopping !== undefined) l.shopping = Array.isArray(l.shopping) ? l.shopping.filter(okId) : [];
   for (const t of l.teams) if (t.plan !== undefined && t.plan !== 'contend' && t.plan !== 'retool' && t.plan !== 'rebuild') delete t.plan;
   const user = l.userTeamId;
   if (!(user === null || (typeof user === 'number' && Number.isInteger(user) && user >= 0 && user < l.teams.length))) return null;

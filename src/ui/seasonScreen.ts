@@ -70,6 +70,8 @@ export interface SeasonScreenOptions {
   fa?: FaScreen;
   /** 6d-2: the trade screen (missing = the trade window is closed). */
   onTrades?: () => void;
+  /** 6d-3b: deadline day is going on (replaces the week's game until it's over). */
+  deadline?: { hour: number; hours: number; onNextHour: () => void; onSkip: () => void };
   /** 6d-3a: trade offers in the inbox: where each stands and its buttons. */
   offers?: {
     info: (offerId: number) => OfferInfo | null;
@@ -318,6 +320,19 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
           <div class="ss-note">${why}</div>
           <div class="ss-btns"><button type="button" class="ss-btn go" data-act="simweek">SIM ${round === 4 ? 'THE CHAMPIONSHIP' : 'ROUND'} &gt;</button>
             <button type="button" class="ss-btn sim" data-view="playoffs">BRACKET</button></div>
+        </div>`;
+    } else if (o.deadline) {
+      const d = o.deadline;
+      card = `
+        <div class="ss-card">
+          <div class="ss-card-title">TRADE DEADLINE DAY · HOUR ${d.hour} OF ${d.hours}</div>
+          <div class="ss-big">${logo(me, 40)}<span>DEADLINE DAY</span></div>
+          <div class="ss-note">EACH HOUR TEAMS MAY TRADE AND SEND YOU OFFERS (THEY LAST ONE HOUR). TRADES CLOSE AFTER HOUR ${d.hours}, THEN WEEK 9 STARTS.</div>
+          <div class="ss-btns">
+            <button type="button" class="ss-btn sim" data-act="trades">TRADES</button>
+            <button type="button" class="ss-btn go" data-act="nexthour">${d.hour === d.hours ? 'FINAL HOUR' : 'NEXT HOUR'} &gt;</button>
+            <button type="button" class="ss-btn red" data-act="skipdeadline">SKIP TO THE END</button>
+          </div>
         </div>`;
     } else {
       const g = teamGame(s, me);
@@ -618,6 +633,8 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
     if (a === 'resign') o.resign?.onOpen();
     if (a === 'openfa') o.fa?.onOpen();
     if (a === 'nextday') o.fa?.onNextDay();
+    if (a === 'nexthour') o.deadline?.onNextHour();
+    if (a === 'skipdeadline') o.deadline?.onSkip();
   };
   el.addEventListener('click', (e) => {
     const target = e.target as HTMLElement;

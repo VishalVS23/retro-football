@@ -461,6 +461,11 @@ export function offerNews(store: NewsStore, year: number, week: number, offerId:
   return add(store, [{ year, week, kind: 'trade', title, body, mine: true, offerId }]);
 }
 
+/** 6d-3b: league trade news (trades between other teams, rumours, deadline day). */
+export function leagueNews(store: NewsStore, year: number, week: number, title: string, body: string[], mine = false): NewsStore {
+  return add(store, [{ year, week, kind: 'trade', title, body, ...(mine && { mine: true }) }]);
+}
+
 /** Keep this season and last (older news goes, so the save doesn't grow forever). */
 export function pruneNews(store: NewsStore, year: number): NewsStore {
   return {

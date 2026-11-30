@@ -375,18 +375,22 @@ export interface TradeRecord {
  * contender he'd start for, for what the seller asks (picks and young players first). Both GMs must
  * come out ahead by their own values. Up to `count` trades; returns them.
  */
-export function aiTrades(league: League, seed: number, ctx: TradeCtx, count: number, skipTeam: number | null, salt = 0): Trade[] {
+export function aiTrades(league: League, seed: number, ctx: TradeCtx, count: number, skipTeam: number | null, salt = 0, prefer: number[] = []): Trade[] {
   const rng: Rng = createRng((seed ^ TRADE_SALT ^ Math.imul(ctx.year, 0x9e3779b1) ^ Math.imul(salt + 1, 0x85ebca6b)) >>> 0);
   const done: Trade[] = [];
   const sellers = league.teams.filter((t) => t.id !== skipTeam && ctx.plans[t.id] !== 'contend');
   const buyers = league.teams.filter((t) => t.id !== skipTeam && ctx.plans[t.id] === 'contend');
-  for (let attempt = 0; attempt < count * 12 && done.length < count && sellers.length && buyers.length; attempt++) {
-    const seller = sellers[rng.int(0, sellers.length - 1)];
+  for (let attempt = 0; attempt < count * 12 + prefer.length && done.length < count && sellers.length && buyers.length; attempt++) {
+    // 6d-3b: players being shopped (the rumours) are tried first.
+    const wanted = attempt < prefer.length ? league.players[prefer[attempt]] : null;
+    const seller = wanted ? sellers.find((t) => t.roster.includes(wanted.id)) : sellers[rng.int(0, sellers.length - 1)];
+    if (!seller) continue;
     const vets = seller.roster
       .map((id) => league.players[id])
       .filter((p) => p.contract && !p.extension && p.age - PEAK_AGE[p.position] >= 0 && currentAbility(p) >= 12);
     if (!vets.length) continue;
-    const p = vets[rng.int(0, vets.length - 1)];
+    const p = wanted && vets.includes(wanted) ? wanted : wanted ? null : vets[rng.int(0, vets.length - 1)];
+    if (!p) continue;
     const buyer = [...buyers].sort((a, b) => playerValue(league, ctx, p, b.id) - playerValue(league, ctx, p, a.id))[rng.int(0, Math.min(2, buyers.length - 1))];
     const pay = askingPackage(league, ctx, seller.id, { players: [p.id], picks: [] }, buyer.id);
     if (!pay) continue;
@@ -398,9 +402,14 @@ export function aiTrades(league: League, seed: number, ctx: TradeCtx, count: num
   return done;
 }
 
-/** 6d-2: trading is open in weeks 1..deadlineWeek and once the season is over (offseason); closed weeks 9-18 and the playoffs. */
+/**
+ * 6d-2: trading is open in weeks 1..deadlineWeek and once the season is over (offseason); closed weeks 9-18
+ * and the playoffs. 6d-3b: also on deadline day (after week 8's games: week 9 with `deadlineHour` 1..DEADLINE_HOURS).
+ */
 export const TRADE_DEADLINE_WEEK = 8;
-export const tradeWindowOpen = (week: number, seasonOver: boolean) => seasonOver || (week >= 1 && week <= TRADE_DEADLINE_WEEK);
+export const DEADLINE_HOURS = 5;
+export const tradeWindowOpen = (week: number, seasonOver: boolean, deadlineHour?: number) =>
+  seasonOver || (week >= 1 && week <= TRADE_DEADLINE_WEEK) || (week === TRADE_DEADLINE_WEEK + 1 && deadlineHour !== undefined && deadlineHour >= 1 && deadlineHour <= DEADLINE_HOURS);
 
 export type FairKey = 'way' | 'short' | 'close' | 'deal' | 'over';
 export const FAIR_WORDS: Record<FairKey, string> = { way: 'WAY SHORT', short: 'SHORT', close: 'CLOSE', deal: 'A DEAL', over: "YOU'RE OVERPAYING" };

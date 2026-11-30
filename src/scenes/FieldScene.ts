@@ -174,7 +174,7 @@ import {
 import { getRngOrFallback, saveGameInProgress, setDifficulty, setLeague, setNews, setSeason, whenSaveReady } from '../save/saveSession';
 import { addScore, flipScoring, logScoring, type ScoreInfo, type ScoringPlay } from '../story/scoring';
 import { LABEL, REC_KEYS, emptyRecords, type RecordEntry } from '../story/milestones';
-import { contractNews, contractReply, emptyNews, loreNews, markRead, offerNews, previewNews, pruneNews, weekNews, type NewsStore, type NewsTeam } from '../story/news';
+import { contractNews, contractReply, emptyNews, leagueNews, loreNews, markRead, offerNews, previewNews, pruneNews, weekNews, type NewsStore, type NewsTeam } from '../story/news';
 import { adjustSpeedFor, levers, sanitizeDifficulty, withDifficulty, type DifficultyId } from '../sim/difficulty';
 import { finalPlaces, newSeason, recordResult, recordText, seasonSeed, standingRows, teamGame, type Season } from '../league/season';
 import { afterWeek, championOf, seasonDone, summarize, withPlayoffGames } from '../league/playoffs';
@@ -201,6 +201,7 @@ import { ACTIVE_MAX, type Position } from '../players/positions';
 import { isManual, moveInDepth, resetDepth } from '../league/depth';
 import { answerTrade, askingPackage, checkTrade, ensurePicks, executeTrade, FAIR_WORDS, fairness, pickId, TRADE_DEADLINE_WEEK, tradeCtx, tradeSummary, tradeWindowOpen, type Trade } from '../finance/trades';
 import { closeTradeScreen, openTradeScreen, type TradeDraft, type TradeItem } from '../ui/tradeScreen';
+import { deadlineActive, DEADLINE_HOURS, leagueTradeRound, makeRumours, type RoundKind } from '../finance/leagueTrades';
 import { acceptOffer, blockOf, declineOffer, expireOffers, makeOffers, OFFER_WORDS, offerCheck, offerView, pruneOffers, sameTrade, toggleBlock, type TradeOffer } from '../finance/tradeOffers';
 import { canDemote, canPromote, demote, practiceYear, promote } from '../finance/practice';
 import type { FaRow, FaScreen } from '../ui/seasonScreen';
@@ -2740,7 +2741,7 @@ export class FieldScene extends Phaser.Scene {
         !onClose &&
         teamId !== l.userTeamId &&
         this.season &&
-        tradeWindowOpen(this.season.week, seasonDone(this.season)) && { onTradeFor: (id: number) => this.openTrades(teamId, id) }),
+        this.tradeOpen() && { onTradeFor: (id: number) => this.openTrades(teamId, id) }),
       // Your depth chart: between games only (opened from the season screen).
       ...(mine && {
         depth: {
@@ -3225,7 +3226,9 @@ export class FieldScene extends Phaser.Scene {
         // The new season's preview (after the roster changes).
         this.news = this.seasonPreview(this.news, next, championOf(s)?.champion);
         // 6d-3a: old offers run out; maybe new ones for the new season's first week.
+        l.shopping = [];
         this.refreshOffers(200);
+        this.leagueTrades('offseason', 301);
         void setLeague(l);
         void setSeason(next, this.leagueStats, this.news);
         this.openSeason();
@@ -3242,7 +3245,11 @@ export class FieldScene extends Phaser.Scene {
         fa: this.faScreen(),
       }),
       // 6d-2: trades (weeks 1-8 and the offseason).
-      ...(tradeWindowOpen(s.week, seasonDone(s)) && { onTrades: () => this.openTrades() }),
+      ...(this.tradeOpen() && { onTrades: () => this.openTrades() }),
+      // 6d-3b: deadline day (after week 8, before week 9).
+      ...(deadlineActive(s.week, s.deadlineHour) && {
+        deadline: { hour: s.deadlineHour!, hours: DEADLINE_HOURS, onNextHour: () => this.deadlineHour(false), onSkip: () => this.deadlineHour(true) },
+      }),
       // 6c-3c: the regular season's market (one-season deals, answered at once).
       ...(!seasonDone(s) && inSeasonOpen(s.week) && { fa: this.inSeasonFa() }),
       ...(startView && { startView }),
@@ -3253,7 +3260,7 @@ export class FieldScene extends Phaser.Scene {
           const o = (l.offers ?? []).find((x) => x.id === id);
           if (!o) return null;
           if (o.status !== 'pending') return { state: o.status };
-          if (o.trade.b.team !== me || !tradeWindowOpen(s.week, seasonDone(s))) return { state: 'expired' };
+          if (o.trade.b.team !== me || !this.tradeOpen()) return { state: 'expired' };
           const ctx = tradeCtx(l, s.year, seasonDone(s), me);
           const chk = offerCheck(l, ctx, o);
           const k = offerView(l, ctx, o.trade, me);
@@ -3330,10 +3337,87 @@ export class FieldScene extends Phaser.Scene {
     this.applyTeams();
   }
 
+  /** 6d-2 / 6d-3b: is trading open now (weeks 1-8, deadline day, the offseason)? */
+  private tradeOpen(): boolean {
+    const s = this.season;
+    return !!s && tradeWindowOpen(s.week, seasonDone(s), s.deadlineHour);
+  }
+
+  /** A league trade in one line of news. */
+  private tradeLine(t: Trade): string {
+    return `{t:${t.b.team}} send ${this.sideText(t.b)} to {t:${t.a.team}} for ${this.sideText(t.a)}.`;
+  }
+
+  /** A short headline for a league trade: "BAL SEND QB R. OSBORNE TO MIA". */
+  private tradeHeadline(t: Trade): string {
+    const l = this.league!;
+    const p = t.b.players[0] !== undefined ? l.players[t.b.players[0]] : null;
+    const who = p ? `${p.position} ${p.firstName[0]}. ${p.lastName}`.toUpperCase() : 'A PICK';
+    return `${l.teams[t.b.team].abbr} SEND ${who} TO ${l.teams[t.a.team].abbr}`;
+  }
+
+  /** 6d-3b: a round of trades between other teams; one inbox message if any happened. */
+  private leagueTrades(kind: RoundKind, salt: number): Trade[] {
+    const l = this.league;
+    const s = this.season;
+    if (!l || !s || l.userTeamId === null) return [];
+    const done = leagueTradeRound(l, this.saveSeed, tradeCtx(l, s.year, seasonDone(s), l.userTeamId), l.userTeamId, kind, salt);
+    if (done.length && kind !== 'deadline') {
+      const title = `LEAGUE TRADE${done.length > 1 ? 'S' : ''}: ${this.tradeHeadline(done[0])}${done.length > 1 ? ` (+${done.length - 1} MORE)` : ''}`;
+      this.news = leagueNews(this.news, s.year, s.week, title, done.map((t) => this.tradeLine(t)));
+    }
+    if (done.length) this.applyTeams();
+    return done;
+  }
+
+  /** 6d-3b: rumours before the deadline (always true: those players really are for sale). */
+  private tradeRumours(week: number) {
+    const l = this.league!;
+    const s = this.season!;
+    const rum = makeRumours(l, this.saveSeed, tradeCtx(l, s.year, false, l.userTeamId), l.userTeamId, week);
+    if (!rum.length) return;
+    const line = (r: { team: number; player: number }) => {
+      const p = l.players[r.player];
+      return `The ${PLAN_WORDS[l.teams[r.team].plan ?? 'retool'].toLowerCase()} {t:${r.team}} are shopping veteran ${p.position} {p:${r.player}}.`;
+    };
+    const p0 = l.players[rum[0].player];
+    this.news = leagueNews(this.news, s.year, s.week, `RUMOUR: ${l.teams[rum[0].team].abbr} SHOPPING ${p0.position} ${p0.firstName[0]}. ${p0.lastName}`.toUpperCase(), [
+      ...rum.map(line),
+      `Teams around the league will try to get a deal done before the deadline (after week ${TRADE_DEADLINE_WEEK}). Want him? Make an offer from TRADES first.`,
+    ]);
+  }
+
+  /** 6d-3b: NEXT HOUR on deadline day (or SKIP TO THE END = every hour left at once, no new offers). */
+  private deadlineHour(skip: boolean) {
+    const l = this.league!;
+    const s = this.season!;
+    if (!deadlineActive(s.week, s.deadlineHour)) return;
+    const from = s.deadlineHour!;
+    const to = skip ? DEADLINE_HOURS : from;
+    const trades: Trade[] = [];
+    for (let h = from; h <= to; h++) trades.push(...this.leagueTrades('deadline', 50 + h));
+    this.season = { ...s, deadlineHour: to + 1 };
+    const before = (l.offers ?? []).filter((o) => o.status === 'pending').length;
+    this.refreshOffers(60 + to); // offers run out; new ones only if hours are left
+    const fresh = (l.offers ?? []).filter((o) => o.status === 'pending').length;
+    const over = !deadlineActive(this.season.week, this.season.deadlineHour);
+    const body = trades.length ? trades.map((t) => this.tradeLine(t)) : [skip ? 'No more trades got done before the deadline.' : 'A quiet hour: no trades.'];
+    if (fresh) body.push(`${fresh} new offer${fresh === 1 ? '' : 's'} for your players: see your inbox (they run out at the end of the next hour).`);
+    else if (before && !over) body.push('Your offers from last hour ran out.');
+    if (over) body.push('THE TRADE DEADLINE HAS PASSED. No more trades until the season ends. On to week 9.');
+    const head = trades.length ? `${this.tradeHeadline(trades[0])}${trades.length > 1 ? ` (+${trades.length - 1} MORE)` : ''}` : 'NO TRADES';
+    const title = skip || from === DEADLINE_HOURS ? `DEADLINE PASSED: ${head}` : `DEADLINE DAY HOUR ${from}: ${head}`;
+    this.news = leagueNews(this.news, s.year, s.week, title, body, over);
+    void setLeague(l);
+    void setSeason(this.season, this.leagueStats, this.news);
+    this.openSeason();
+  }
+
   /** 6d-3a: when a trade offer to you runs out (shown on the message). */
   private offerExpiry(): string {
     const s = this.season!;
     const fa = this.league?.fa;
+    if (deadlineActive(s.week, s.deadlineHour)) return 'RUNS OUT AT THE END OF THIS HOUR (DEADLINE DAY).';
     if (!seasonDone(s)) return s.week >= TRADE_DEADLINE_WEEK ? `RUNS OUT WHEN WEEK ${s.week} IS PLAYED (THE TRADE DEADLINE).` : `RUNS OUT WHEN WEEK ${s.week} IS PLAYED.`;
     if (fa && fa.year === s.year && !faOver(fa)) return 'RUNS OUT AT THE END OF THIS FREE AGENCY DAY.';
     return 'RUNS OUT AT THE NEXT FREE AGENCY DAY, OR WHEN THE NEXT SEASON STARTS.';
@@ -3347,7 +3431,7 @@ export class FieldScene extends Phaser.Scene {
     expireOffers(l);
     pruneOffers(l);
     const over = seasonDone(s);
-    if (!tradeWindowOpen(s.week, over)) return;
+    if (!this.tradeOpen()) return;
     const me = l.userTeamId;
     const ctx = tradeCtx(l, s.year, over, me);
     for (const o of makeOffers(l, this.saveSeed, ctx, me, s.week, salt)) this.news = this.offerMessage(o);
@@ -3378,7 +3462,7 @@ export class FieldScene extends Phaser.Scene {
     const me = l.userTeamId!;
     const o = (l.offers ?? []).find((x) => x.id === id);
     const msg = this.news.items.find((x) => x.offerId === id)?.id;
-    if (!o || o.trade.b.team !== me || !tradeWindowOpen(s.week, seasonDone(s))) return this.openSeason(undefined, 'inbox', msg);
+    if (!o || o.trade.b.team !== me || !this.tradeOpen()) return this.openSeason(undefined, 'inbox', msg);
     const c = tradeCtx(l, s.year, seasonDone(s), me);
     const cutBefore = new Set(l.teams[o.from].roster);
     if (acceptOffer(l, c, id).ok) this.tradeDone(o.trade, o.from, c, cutBefore);
@@ -3390,7 +3474,7 @@ export class FieldScene extends Phaser.Scene {
     const l = this.league!;
     const s = this.season!;
     const me = l.userTeamId!;
-    if (!tradeWindowOpen(s.week, seasonDone(s))) return;
+    if (!this.tradeOpen()) return;
     const over = seasonDone(s);
     const ctx = () => tradeCtx(l, s.year, over, me);
     const rows = standingRows(s, l.teams);
@@ -3707,6 +3791,7 @@ export class FieldScene extends Phaser.Scene {
     if (left.length) body.push(`YOUR PLAYERS WHO JOINED THE POOL: ${left.map((id) => `{p:${id}} (${l.players[id].position})`).join(', ')}. You can still make them offers (they give their old team a loyalty discount).`);
     if (opened.retired.length) body.push(`${opened.retired.length} players who sat out a whole season unsigned have retired.`);
     this.news = contractReply(this.news, s.year, s.week, 'FREE AGENCY IS OPEN', body);
+    this.leagueTrades('offseason', 300); // 6d-3b
     void setLeague(l);
     void setNews(this.news);
     this.openSeason(undefined, 'fa');
@@ -4013,8 +4098,27 @@ export class FieldScene extends Phaser.Scene {
       this.answerPendingOffers(week);
       // 6b-3: the season just ended: players with a big season and a cheap deal ask for a new one.
       if (seasonDone(next) && !seasonDone(s)) this.seasonEndDemands(week);
+      // 6d-3b: week 8 done = deadline day (trading open 5 more hours before week 9).
+      if (!seasonDone(next) && week === TRADE_DEADLINE_WEEK && next.week === TRADE_DEADLINE_WEEK + 1) {
+        next.deadlineHour = 1;
+        this.news = leagueNews(
+          this.news,
+          next.year,
+          week,
+          'TRADE DEADLINE DAY',
+          [
+            `Week ${week} is done: today is deadline day. Trading stays open for ${DEADLINE_HOURS} more hours, then closes until the season ends.`,
+            'Each NEXT HOUR on the season screen: teams around the league may trade, and teams that want your players may send you new offers (each offer lasts one hour). Use TRADES between hours. SKIP TO THE END closes the deadline at once.',
+            'Week 9 starts once deadline day is over.',
+          ],
+          true,
+        );
+      }
       // 6d-3a: last week's trade offers run out; new ones while trading is open.
       this.refreshOffers(week);
+      // 6d-3b: now and then a trade between other teams in weeks 2-8; rumours before the deadline.
+      if (!seasonDone(next) && next.week >= 2 && next.week <= TRADE_DEADLINE_WEEK) this.leagueTrades('week', week);
+      if (!seasonDone(next) && next.week >= 6 && next.week <= TRADE_DEADLINE_WEEK) this.tradeRumours(week);
       void setLeague(l);
       void setSeason(next, this.leagueStats, this.news);
       this.openSeason(week);
