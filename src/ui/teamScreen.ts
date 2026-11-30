@@ -10,7 +10,7 @@ import { ATTRIBUTE_NAMES, MENTAL, PHYSICAL, TECHNICAL, type AttributeKey } from 
 import { ATTR_SHORT, band, keyAttributes, otherPositions, potentialText, stars, unitOf } from '../players/display';
 import { PERSONALITY_TEXT } from '../players/personality';
 import { currentAbility, fullName, playerPersonality, ratingWords, type Player } from '../players/player';
-import { POSITION_NAMES } from '../players/positions';
+import { POSITION_NAMES, POSITIONS, STARTERS, type Position } from '../players/positions';
 import { TRAITS } from '../players/traits';
 import type { RosterRow } from '../league/rosterView';
 import { teamLogoHtml } from './teamLogo';
@@ -34,6 +34,13 @@ export interface TeamScreenOptions {
   startTab?: 'overview' | 'ratings' | 'stats' | 'contract';
   /** 6a: open on the CAP view. */
   startView?: 'cap';
+  /** The user's depth chart (your team, from the season screen): rows in order, and moving / resetting a position. */
+  depth?: {
+    rows: () => RosterRow[];
+    manual: (pos: Position) => boolean;
+    onMove: (playerId: number, pos: Position, dir: -1 | 1) => void;
+    onReset: (pos: Position) => void;
+  };
   /** 6a: contracts and the cap (missing = no CAP view / CONTRACT tab). */
   finance?: {
     cap: () => CapView;
@@ -62,7 +69,7 @@ export interface PlayerStatsInfo {
   past: { year: number; line: PlayerLine }[];
 }
 
-type View = 'roster' | 'practice' | 'cap';
+type View = 'roster' | 'practice' | 'cap' | 'depth';
 type Filter = 'all' | 'offense' | 'defense' | 'special';
 type Tab = 'overview' | 'ratings' | 'stats' | 'contract';
 
@@ -111,6 +118,27 @@ function cardHtml(r: RosterRow): string {
       </span>
       <span class="ts-card-attrs">${attrs}</span>
     </button>`;
+}
+
+/** The DEPTH CHART view: every position in playing order, starters above the BENCH line, UP / DN to move. */
+function depthHtml(rows: RosterRow[], manual: (pos: Position) => boolean): string {
+  return POSITIONS.map((pos) => {
+    const list = rows.filter((r) => r.position === pos);
+    if (!list.length) return '';
+    const n = STARTERS[pos];
+    const items = list
+      .map((r, i) => {
+        const up = `<button type="button" class="ts-dbtn" data-move="-1" data-id="${r.player.id}" data-pos="${pos}" ${i === 0 ? 'disabled' : ''}>UP</button>`;
+        const dn = `<button type="button" class="ts-dbtn" data-move="1" data-id="${r.player.id}" data-pos="${pos}" ${i === list.length - 1 ? 'disabled' : ''}>DN</button>`;
+        const line = i === n - 1 && list.length > n ? '<div class="ts-dline">BENCH</div>' : '';
+        return `<div class="ts-drow">${cardHtml(r)}<span class="ts-darrows">${up}${dn}</span></div>${line}`;
+      })
+      .join('');
+    const mode = manual(pos)
+      ? `<span class="ts-dmode">YOUR ORDER</span><button type="button" class="ts-chip" data-reset="${pos}">RESET TO BEST</button>`
+      : '<span class="ts-dmode">AUTO: BEST FIRST</span>';
+    return `<div class="ts-section"><div class="ts-dhead"><span class="ts-h">${pos} · ${n} STARTER${n === 1 ? '' : 'S'}</span>${mode}</div>${items}</div>`;
+  }).join('');
 }
 
 function attrRow(p: Player, k: AttributeKey, big: boolean): string {
@@ -330,6 +358,8 @@ function profileHtml(r: RosterRow, tab: Tab, backLabel: string, stats?: PlayerSt
 export function openTeamScreen(o: TeamScreenOptions) {
   closeTeamScreen();
   let view: View = o.startView && o.finance ? o.startView : 'roster';
+  // The roster as it stands (redrawn after a depth chart move).
+  let roster = o.roster;
   let filter: Filter = 'all';
   let tab: Tab = o.startTab ?? 'overview';
   let player: RosterRow | null = null;
@@ -341,7 +371,7 @@ export function openTeamScreen(o: TeamScreenOptions) {
   /** 6b-3: FRANCHISE TAG was tapped once. */
   let tagConfirm = false;
   let keepScroll = false;
-  const findRow = (id: number) => o.roster.find((r) => r.player.id === id) ?? o.practice.find((r) => r.player.id === id) ?? null;
+  const findRow = (id: number) => roster.find((r) => r.player.id === id) ?? o.practice.find((r) => r.player.id === id) ?? null;
   if (o.startPlayerId !== undefined) {
     player = o.roster.find((r) => r.player.id === o.startPlayerId) ?? null;
     if (!player) {
@@ -359,17 +389,18 @@ export function openTeamScreen(o: TeamScreenOptions) {
         <button type="button" class="ts-nav" data-view="roster">ROSTER</button>
         <button type="button" class="ts-nav" data-view="practice">PRACTICE</button>
         ${o.finance ? '<button type="button" class="ts-nav" data-view="cap">CAP</button>' : ''}
+        ${o.depth ? '<button type="button" class="ts-nav" data-view="depth">DEPTH CHART</button>' : ''}
         <button type="button" class="ts-back" data-act="close">&lt; BACK</button>
       </nav>
       <main class="ts-main"></main>
     </div>`;
   const main = el.querySelector<HTMLElement>('.ts-main')!;
 
-  const rows = () => (view === 'practice' ? o.practice : o.roster);
+  const rows = () => (view === 'practice' ? o.practice : roster);
   const render = () => {
     el.querySelectorAll<HTMLButtonElement>('.ts-nav').forEach((b) => b.classList.toggle('on', b.dataset.view === view && !player));
     if (player) {
-      const backLabel = o.startPlayerId !== undefined ? 'BACK' : view === 'roster' ? 'ROSTER' : view === 'cap' ? 'CAP' : 'PRACTICE SQUAD';
+      const backLabel = o.startPlayerId !== undefined ? 'BACK' : view === 'roster' ? 'ROSTER' : view === 'cap' ? 'CAP' : view === 'depth' ? 'DEPTH CHART' : 'PRACTICE SQUAD';
       const contract = o.finance ? { view: o.finance.contract(player.player.id), confirm, tagConfirm } : undefined;
       const top = main.scrollTop;
       main.innerHTML = profileHtml(player, tab, backLabel, o.statsFor?.(player.player.id), contract);
@@ -384,11 +415,20 @@ export function openTeamScreen(o: TeamScreenOptions) {
       main.scrollTop = top;
       return;
     }
+    if (view === 'depth' && o.depth) {
+      const top = main.scrollTop;
+      main.innerHTML = `<div class="ts-head"><div class="ts-title">DEPTH CHART · ${esc(o.team.abbr)}</div></div>
+        <div class="ts-note">STARTERS ARE ABOVE EACH BENCH LINE. UP / DN CHANGES WHO PLAYS, IN YOUR GAMES AND THE SIMS. NEW PLAYERS JOIN THE BOTTOM OF A POSITION YOU'VE ORDERED.</div>
+        ${depthHtml(roster, o.depth.manual)}`;
+      main.scrollTop = keepScroll ? top : 0;
+      keepScroll = false;
+      return;
+    }
     const list = rows().filter((r) => view !== 'roster' || filter === 'all' || unitOf(r.position) === filter);
     const chip = (f: Filter, label: string) => `<button type="button" class="ts-chip${filter === f ? ' on' : ''}" data-filter="${f}">${label}</button>`;
     const title =
       view === 'roster'
-        ? `${esc(o.team.city.toUpperCase())} ${esc(o.team.nickname.toUpperCase())} · ${o.roster.length} PLAYERS`
+        ? `${esc(o.team.city.toUpperCase())} ${esc(o.team.nickname.toUpperCase())} · ${roster.length} PLAYERS`
         : `PRACTICE SQUAD · ${o.practice.length} PLAYERS`;
     main.innerHTML = `
       <div class="ts-head">
@@ -417,6 +457,22 @@ export function openTeamScreen(o: TeamScreenOptions) {
       player = null;
       render();
       main.scrollTop = 0;
+      return;
+    }
+    const mv = t.closest<HTMLElement>('[data-move]');
+    if (mv && o.depth) {
+      o.depth.onMove(Number(mv.dataset.id), mv.dataset.pos as Position, Number(mv.dataset.move) as -1 | 1);
+      roster = o.depth.rows();
+      keepScroll = true;
+      render();
+      return;
+    }
+    const rs = t.closest<HTMLElement>('[data-reset]');
+    if (rs && o.depth) {
+      o.depth.onReset(rs.dataset.reset as Position);
+      roster = o.depth.rows();
+      keepScroll = true;
+      render();
       return;
     }
     const f = t.closest<HTMLElement>('[data-filter]');

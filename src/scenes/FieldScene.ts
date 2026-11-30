@@ -197,7 +197,8 @@ import { canRelease, capFor, capHit, capSheet, yearsLeft, ensureContracts, fillR
 import { askFor, bidRoom, FA, inSeasonCheck, inSeasonOpen, inSeasonPrice, PLAN_WORDS, signInSeason, finishFreeAgency, interest, isOver as faOver, nextDay, openFreeAgency, placeBid, roleOn, withdrawBid, type FaContext, type FaEvent } from '../finance/freeAgency';
 import { GRADE_SHORT } from '../finance/negotiation';
 import { stars as ratingStars } from '../players/display';
-import { ACTIVE_MAX } from '../players/positions';
+import { ACTIVE_MAX, type Position } from '../players/positions';
+import { isManual, moveInDepth, resetDepth } from '../league/depth';
 import { canDemote, canPromote, demote, practiceYear, promote } from '../finance/practice';
 import type { FaRow, FaScreen } from '../ui/seasonScreen';
 import { capView, contractView } from '../finance/capView';
@@ -2722,6 +2723,24 @@ export class FieldScene extends Phaser.Scene {
       statsFor: (id) => this.playerStats(id, t.id),
       ...(playerId !== undefined && { startPlayerId: playerId, startTab: 'stats' as const }),
       ...(startView && { startView }),
+      // Your depth chart: between games only (opened from the season screen).
+      ...(mine && {
+        depth: {
+          rows: () => rosterRows(l, t.id),
+          manual: (pos: Position) => isManual(t, pos),
+          onMove: (id: number, pos: Position, dir: -1 | 1) => {
+            if (moveInDepth(l, t.id, pos, id, dir)) {
+              void setLeague(l);
+              this.applyTeams();
+            }
+          },
+          onReset: (pos: Position) => {
+            resetDepth(l, t.id, pos);
+            void setLeague(l);
+            this.applyTeams();
+          },
+        },
+      }),
       finance: {
         cap: () => capView(l, t.id, year, mine, mine ? this.asker(year + 1) : undefined),
         contract: (id) => contractView(l, t.id, id, year, mine, this.asker(year + 1), !!this.season && seasonDone(this.season)),

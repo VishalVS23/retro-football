@@ -15,6 +15,7 @@ import { TEAM_DEFS, type TeamDef } from './teams';
 import { isContract, type DeadMoney } from '../finance/contracts';
 import { isTalk, type Talk } from '../finance/negotiation';
 import { sanitizeFa, type FreeAgency, type TeamPlan } from '../finance/freeAgency';
+import { sanitizeDepth } from './depth';
 
 export interface Team extends TeamDef {
   id: number;
@@ -30,6 +31,8 @@ export interface Team extends TeamDef {
   tagYear?: number;
   /** 6c: the plan for the coming season (set when free agency opens). */
   plan?: TeamPlan;
+  /** The user's depth chart: player order per position (missing = best first). See depth.ts. */
+  depth?: Partial<Record<Position, number[]>>;
 }
 
 export interface League {
@@ -161,12 +164,17 @@ export function depthChart(league: League, teamId: number, unavailable: Readonly
   const pool = team.roster.map((id) => league.players[id]).filter((p) => !unavailable.has(p.id));
   const used = new Set<number>();
   const chart = {} as Record<Position, Slot[]>;
-  // Natural players first, everywhere.
+  // Natural players first, everywhere: in the user's order if he set one (depth.ts), else best first.
   for (const pos of POSITIONS) {
+    const order = team.depth?.[pos];
+    const rank = (id: number) => {
+      const i = order ? order.indexOf(id) : -1;
+      return i < 0 ? Infinity : i;
+    };
     chart[pos] = pool
       .filter((p) => p.position === pos)
       .map((p) => ({ player: p, filler: false, rating: positionRating(p, pos) }))
-      .sort((a, b) => b.rating - a.rating);
+      .sort((a, b) => rank(a.player.id) - rank(b.player.id) || b.rating - a.rating);
     chart[pos].forEach((s) => used.add(s.player.id));
   }
   // Then fill any starting spot that's still empty: spare (non-starting) players out of position, or a filler.
@@ -268,6 +276,7 @@ export function sanitizeLeague(raw: unknown): League | null {
     if (fa) l.fa = fa;
     else delete l.fa;
   }
+  for (const t of l.teams) sanitizeDepth(t, n);
   for (const t of l.teams) if (t.plan !== undefined && t.plan !== 'contend' && t.plan !== 'retool' && t.plan !== 'rebuild') delete t.plan;
   const user = l.userTeamId;
   if (!(user === null || (typeof user === 'number' && Number.isInteger(user) && user >= 0 && user < l.teams.length))) return null;

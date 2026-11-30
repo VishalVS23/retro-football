@@ -644,3 +644,55 @@
   background: #6b7a8c;
   cursor: default;
 }
+
+/* Depth chart */
+.ts-dhead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+.ts-dmode {
+  font-size: 7px;
+  color: var(--ts-dim);
+}
+.ts-drow {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.ts-drow .ts-card {
+  flex: 1;
+  min-width: 0;
+}
+.ts-darrows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.ts-dbtn {
+  flex: 1;
+  min-width: 34px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 8px;
+  color: var(--ts-navy);
+  background: var(--ts-gold);
+  border: 2px solid var(--ts-navy);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.ts-dbtn:disabled {
+  background: var(--ts-card);
+  color: var(--ts-dim);
+  cursor: default;
+}
+.ts-dline {
+  margin: 2px 0 6px;
+  padding-top: 3px;
+  border-top: 2px dashed var(--ts-dim);
+  font-size: 7px;
+  color: var(--ts-dim);
+}
