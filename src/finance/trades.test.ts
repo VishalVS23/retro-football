@@ -8,6 +8,8 @@ import { practiceYear } from './practice';
 import {
   aiTrades,
   answerTrade,
+  fairness,
+  tradeWindowOpen,
   askingPackage,
   checkTrade,
   ensurePicks,
@@ -182,4 +184,23 @@ describe('AI teams trade with each other', () => {
     const p = l.teams[0].roster[0];
     expect(tradeGap(l, ctx, { a: { team: 1, players: [], picks: [] }, b: { team: 0, players: [p], picks: [] } }, 0)).toBeGreaterThan(0);
   }, 60_000);
+});
+
+describe('the trade screen helpers (6d-2)', () => {
+  it('the window: weeks 1-8 and the offseason', () => {
+    expect([1, 8].every((w) => tradeWindowOpen(w, false))).toBe(true);
+    expect([9, 18, 19, 22].some((w) => tradeWindowOpen(w, false))).toBe(false);
+    expect(tradeWindowOpen(23, true)).toBe(true);
+  });
+
+  it('the fairness meter goes from WAY SHORT to OVERPAYING as you add more', () => {
+    const l = league(38);
+    const ctx = tradeCtx(l, 1, false, 0);
+    const team = 5;
+    const star = l.teams[team].roster.map((x) => l.players[x]).sort((a, b) => playerValue(l, ctx, b, team) - playerValue(l, ctx, a, team))[0];
+    const want = { team, players: [star.id], picks: [] as string[] };
+    expect(fairness(l, ctx, { a: { team: 0, players: [], picks: [pickId({ year: 4, round: 4, from: 0 })] }, b: want }, team).key).toBe('way');
+    const all = l.picks!.filter((p) => p.owner === 0).map(pickId);
+    expect(['deal', 'over']).toContain(fairness(l, ctx, { a: { team: 0, players: [], picks: all }, b: want }, team).key);
+  });
 });

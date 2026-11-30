@@ -41,6 +41,8 @@ export interface TeamScreenOptions {
     onMove: (playerId: number, pos: Position, dir: -1 | 1) => void;
     onReset: (pos: Position) => void;
   };
+  /** 6d-2: another team's player: open the trade screen with him in it (missing = no button). */
+  onTradeFor?: (playerId: number) => void;
   /** 6a: contracts and the cap (missing = no CAP view / CONTRACT tab). */
   finance?: {
     cap: () => CapView;
@@ -230,7 +232,8 @@ function capHtml(v: CapView, picked: ReadonlySet<number>, note: string | null, c
     <div class="ts-section"><div class="ts-h">CONTRACTS (TAP ONE)</div>
       <table class="ts-stable ts-captable"><tr><th class="l">NAME</th><th class="l">POS</th><th>AGE</th><th>CAP HIT</th><th>YRS</th><th>DEAD IF CUT</th><th>VALUE</th></tr>${rows}</table>
     </div>
-    ${dead}`;
+    ${dead}
+    ${v.picks.length ? `<div class="ts-section"><div class="ts-h">DRAFT PICKS (${v.picks.length})</div>${v.picks.map((p) => `<div class="ts-text">${esc(p)}</div>`).join('')}<div class="ts-text">THE DRAFT ARRIVES IN STAGE 7: PICKS CAN BE TRADED NOW.</div></div>` : ''}`;
 }
 
 /** 6a: the CONTRACT tab: each season left, what releasing him would do, and the RELEASE button. */
@@ -403,7 +406,9 @@ export function openTeamScreen(o: TeamScreenOptions) {
       const backLabel = o.startPlayerId !== undefined ? 'BACK' : view === 'roster' ? 'ROSTER' : view === 'cap' ? 'CAP' : view === 'depth' ? 'DEPTH CHART' : 'PRACTICE SQUAD';
       const contract = o.finance ? { view: o.finance.contract(player.player.id), confirm, tagConfirm } : undefined;
       const top = main.scrollTop;
-      main.innerHTML = profileHtml(player, tab, backLabel, o.statsFor?.(player.player.id), contract);
+      main.innerHTML =
+        profileHtml(player, tab, backLabel, o.statsFor?.(player.player.id), contract) +
+        (o.onTradeFor && o.roster.some((r) => r.player.id === player!.player.id) ? '<div class="ts-section"><button type="button" class="ts-negotiate" data-act="tradefor">TRADE FOR HIM &gt;</button></div>' : '');
       main.scrollTop = confirm || tagConfirm || keepScroll ? top : 0;
       keepScroll = false;
       return;
@@ -538,6 +543,12 @@ export function openTeamScreen(o: TeamScreenOptions) {
       keepScroll = true;
       o.finance.onTag(player.player.id);
       render();
+      return;
+    }
+    if (act === 'tradefor' && player && o.onTradeFor) {
+      const id = player.player.id;
+      closeTeamScreen();
+      o.onTradeFor(id);
       return;
     }
     if ((act === 'promote' || act === 'demote') && player && o.finance?.onMove) {

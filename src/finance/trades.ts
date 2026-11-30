@@ -397,3 +397,30 @@ export function aiTrades(league: League, seed: number, ctx: TradeCtx, count: num
   }
   return done;
 }
+
+/** 6d-2: trading is open in weeks 1..deadlineWeek and once the season is over (offseason); closed weeks 9-18 and the playoffs. */
+export const TRADE_DEADLINE_WEEK = 8;
+export const tradeWindowOpen = (week: number, seasonOver: boolean) => seasonOver || (week >= 1 && week <= TRADE_DEADLINE_WEEK);
+
+export type FairKey = 'way' | 'short' | 'close' | 'deal' | 'over';
+export const FAIR_WORDS: Record<FairKey, string> = { way: 'WAY SHORT', short: 'SHORT', close: 'CLOSE', deal: 'A DEAL', over: "YOU'RE OVERPAYING" };
+
+/** 6d-2: how `team`'s GM sees a proposal, in words (and a bar fill 0..1). */
+export function fairness(league: League, ctx: TradeCtx, t: Trade, team: number): { key: FairKey; fill: number } {
+  const v = tradeValues(league, ctx, t, team);
+  const gap = tradeGap(league, ctx, t, team);
+  const scale = Math.max(Math.abs(v.give), 5000);
+  if (gap <= 0) return -gap > 0.3 * scale ? { key: 'over', fill: 1 } : { key: 'deal', fill: 0.8 };
+  const r = gap / scale;
+  if (r <= 0.15) return { key: 'close', fill: 0.6 };
+  if (r <= 0.6) return { key: 'short', fill: 0.35 };
+  return { key: 'way', fill: 0.12 };
+}
+
+/** 6d-2: each side's cap room in the money season, before and after, and its roster size after. */
+export function tradeSummary(league: League, ctx: TradeCtx, t: Trade): { team: number; before: number; after: number; roster: number }[] {
+  return [
+    [t.a, t.b],
+    [t.b, t.a],
+  ].map(([s, o]) => ({ team: s.team, ...spaceAfter(league, ctx, t, s.team), roster: league.teams[s.team].roster.length - s.players.length + o.players.length }));
+}

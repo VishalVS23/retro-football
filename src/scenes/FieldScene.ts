@@ -194,12 +194,13 @@ import { closeChooseTeam, openChooseTeam } from '../ui/chooseTeam';
 import { closeTeamScreen, openTeamScreen, refreshTeamScreen } from '../ui/teamScreen';
 import { closeContractSheet, openContractSheet, type SheetResult } from '../ui/contractSheet';
 import { canRelease, capFor, capHit, capSheet, yearsLeft, ensureContracts, fillRosters, money, releasePlayer, startContractYear } from '../finance/contracts';
-import { askFor, bidRoom, FA, inSeasonCheck, inSeasonOpen, inSeasonPrice, PLAN_WORDS, signInSeason, finishFreeAgency, interest, isOver as faOver, nextDay, openFreeAgency, placeBid, roleOn, withdrawBid, type FaContext, type FaEvent } from '../finance/freeAgency';
+import { askFor, bidRoom, FA, teamPlans, inSeasonCheck, inSeasonOpen, inSeasonPrice, PLAN_WORDS, signInSeason, finishFreeAgency, interest, isOver as faOver, nextDay, openFreeAgency, placeBid, roleOn, withdrawBid, type FaContext, type FaEvent } from '../finance/freeAgency';
 import { GRADE_SHORT } from '../finance/negotiation';
 import { stars as ratingStars } from '../players/display';
 import { ACTIVE_MAX, type Position } from '../players/positions';
 import { isManual, moveInDepth, resetDepth } from '../league/depth';
-import { ensurePicks } from '../finance/trades';
+import { answerTrade, askingPackage, checkTrade, ensurePicks, executeTrade, FAIR_WORDS, fairness, pickId, TRADE_DEADLINE_WEEK, tradeCtx, tradeSummary, tradeWindowOpen, type Trade } from '../finance/trades';
+import { closeTradeScreen, openTradeScreen, type TradeDraft, type TradeItem } from '../ui/tradeScreen';
 import { canDemote, canPromote, demote, practiceYear, promote } from '../finance/practice';
 import type { FaRow, FaScreen } from '../ui/seasonScreen';
 import { capView, contractView } from '../finance/capView';
@@ -2498,6 +2499,12 @@ export class FieldScene extends Phaser.Scene {
       // 6a: every player has a contract (a new league, or a save from before contracts).
       // 6d: every team owns its picks for the next drafts (older saves get them now).
       const picks = ensurePicks(league, this.season.year);
+      // 6d: every team has a plan (contend / retool / rebuild); a new league's come from roster strength alone.
+      if (league.teams.some((t) => !t.plan)) {
+        const plans = teamPlans(league, league.teams.map(() => 0.5));
+        league.teams.forEach((t) => (t.plan ??= plans[t.id]));
+        void setLeague(league);
+      }
       if (ensureContracts(league, save.seed, this.season.year) || picks) void setLeague(league);
       // 5c: the league's story (the old league folded; its records live on), once per save.
       const told = loreNews(this.news, this.season.year);
@@ -2726,6 +2733,11 @@ export class FieldScene extends Phaser.Scene {
       statsFor: (id) => this.playerStats(id, t.id),
       ...(playerId !== undefined && { startPlayerId: playerId, startTab: 'stats' as const }),
       ...(startView && { startView }),
+      // 6d-2: TRADE FOR HIM on another team's players (from the season screen, while trading is open).
+      ...(fromSeason &&
+        teamId !== l.userTeamId &&
+        this.season &&
+        tradeWindowOpen(this.season.week, seasonDone(this.season)) && { onTradeFor: (id: number) => this.openTrades(teamId, id) }),
       // Your depth chart: between games only (opened from the season screen).
       ...(mine && {
         depth: {
@@ -3154,6 +3166,7 @@ export class FieldScene extends Phaser.Scene {
     closeResumeGame();
     closeChooseTeam();
     closeBoxScore();
+    closeTradeScreen();
     this.kickMeter?.classList.remove('show');
     this.state = 'gameOver'; // nothing on the field reacts while the season screen is up
     this.seasonGameId = null;
@@ -3218,6 +3231,8 @@ export class FieldScene extends Phaser.Scene {
         },
         fa: this.faScreen(),
       }),
+      // 6d-2: trades (weeks 1-8 and the offseason).
+      ...(tradeWindowOpen(s.week, seasonDone(s)) && { onTrades: () => this.openTrades() }),
       // 6c-3c: the regular season's market (one-season deals, answered at once).
       ...(!seasonDone(s) && inSeasonOpen(s.week) && { fa: this.inSeasonFa() }),
       ...(startView && { startView }),
@@ -3246,6 +3261,104 @@ export class FieldScene extends Phaser.Scene {
         },
         onTeam: (teamId) => this.openTeamOf(teamId, undefined, true),
       },
+    });
+  }
+
+  /** 6d-2: the trade screen (optionally with a team and one of its players already in). */
+  private openTrades(startTeam?: number, playerId?: number) {
+    const l = this.league!;
+    const s = this.season!;
+    const me = l.userTeamId!;
+    if (!tradeWindowOpen(s.week, seasonDone(s))) return;
+    const over = seasonDone(s);
+    const ctx = () => tradeCtx(l, s.year, over, me);
+    const rows = standingRows(s, l.teams);
+    const plan = (id: number) => (l.teams[id].plan ? PLAN_WORDS[l.teams[id].plan!] : 'RETOOLING');
+    const toTrade = (d: TradeDraft): Trade => {
+      const split = (ids: string[]) => ({ players: ids.filter((x) => x[0] === 'p').map((x) => Number(x.slice(1))), picks: ids.filter((x) => x[0] === 'k').map((x) => x.slice(1)) });
+      return { a: { team: me, ...split(d.give) }, b: { team: d.team, ...split(d.get) } };
+    };
+    const itemIds = (a: { players: number[]; picks: string[] }) => [...a.players.map((id) => `p${id}`), ...a.picks.map((id) => `k${id}`)];
+    const name = (id: number) => `${l.players[id].firstName[0]}. ${l.players[id].lastName}`.toUpperCase();
+    const pickText = (id: string) => {
+      const p = (l.picks ?? []).find((x) => pickId(x) === id);
+      return p ? `S${p.year} ROUND ${p.round} PICK${p.from !== p.owner ? ` (${l.teams[p.from].abbr})` : ''}` : id;
+    };
+    openTradeScreen({
+      teams: l.teams.map((t) => ({ id: t.id, abbr: t.abbr, name: `${t.city} ${t.nickname}`, color: t.colors[0], record: recordText(rows[t.id]), plan: plan(t.id) })),
+      userTeamId: me,
+      note: over
+        ? 'OFFSEASON: CONTRACTS COUNT FROM NEXT SEASON. PICKS ARE FOR THE NEXT 3 DRAFTS (STAGE 7 BRINGS THE DRAFT).'
+        : `TRADE DEADLINE: AFTER WEEK ${TRADE_DEADLINE_WEEK}. PICKS ARE FOR THE NEXT 3 DRAFTS (STAGE 7 BRINGS THE DRAFT).`,
+      ...(startTeam !== undefined && { start: { team: startTeam, ...(playerId !== undefined && { get: [`p${playerId}`] }) } }),
+      assets: (team) => {
+        const c = ctx();
+        const starters = new Set(rosterRows(l, team).filter((r) => r.starter).map((r) => r.player.id));
+        const players: TradeItem[] = l.teams[team].roster
+          .map((id) => l.players[id])
+          // Only players who can be traded: a contract running into the money season, no new deal just agreed.
+          .filter((p) => p.contract && yearsLeft(p.contract, c.season) > 0 && !p.extension)
+          .sort((a, b) => currentAbility(b) - currentAbility(a))
+          .map((p) => ({
+            id: `p${p.id}`,
+            label: `${p.position} ${name(p.id)}`,
+            sub: `AGE ${p.age} · ${'*'.repeat(ratingStars(currentAbility(p)))} · ${money(capHit(p.contract!, c.season) || p.contract!.salary)} · ${yearsLeft(p.contract!, c.season)} YR${yearsLeft(p.contract!, c.season) === 1 ? '' : 'S'}`,
+            starter: starters.has(p.id),
+          }));
+        const picks: TradeItem[] = (l.picks ?? [])
+          .filter((p) => p.owner === team)
+          .sort((a, b) => a.year - b.year || a.round - b.round)
+          .map((p) => ({ id: `k${pickId(p)}`, label: `SEASON ${p.year} DRAFT · ROUND ${p.round}`, sub: p.from !== team ? `ORIGINALLY ${l.teams[p.from].abbr}'S` : 'THEIR OWN PICK' }));
+        return { players, picks };
+      },
+      look: (d) => {
+        const t = toTrade(d);
+        if (!d.give.length && !d.get.length) return { meter: null, problem: null, lines: ['ADD PLAYERS OR PICKS TO EITHER SIDE.'] };
+        const c = ctx();
+        const check = checkTrade(l, c, t);
+        const f = fairness(l, c, t, d.team);
+        const sum = tradeSummary(l, c, t);
+        const line = (x: (typeof sum)[number]) => `${x.team === me ? 'YOU' : l.teams[x.team].abbr}: ${money(x.after)} ROOM, ${x.roster} PLAYERS`;
+        return {
+          meter: { words: FAIR_WORDS[f.key], key: f.key, fill: f.fill },
+          problem: check.ok ? null : check.reason,
+          lines: [`AFTER THE TRADE (SEASON ${c.season} CAP): ${sum.map(line).join(' · ')}`],
+        };
+      },
+      onEnquire: (d) => {
+        const t = toTrade(d);
+        if (!t.b.players.length && !t.b.picks.length) return { message: 'ADD ONE OF THEIR PLAYERS OR PICKS FIRST, THEN ENQUIRE.' };
+        const pkg = askingPackage(l, ctx(), d.team, { players: t.b.players, picks: t.b.picks }, me);
+        if (!pkg) return { message: `${l.teams[d.team].abbr}'S GM: "NOTHING YOU HAVE WOULD GET THAT DONE."` };
+        return { give: itemIds(pkg) };
+      },
+      onPropose: (d) => {
+        const t = toTrade(d);
+        const c = ctx();
+        const ans = answerTrade(l, c, t, d.team);
+        const abbr = l.teams[d.team].abbr;
+        if (ans.kind === 'reject') return { kind: 'reject', message: `${abbr}'S GM: "NO. ${ans.reason}."` };
+        if (ans.kind === 'counter') {
+          const add = itemIds(ans.add);
+          const what = [...ans.add.players.map((id) => `${l.players[id].position} ${name(id)}`), ...ans.add.picks.map(pickText)].join(', ');
+          return { kind: 'counter', add, message: `${abbr}'S GM: "${ans.reason}: ${what}."` };
+        }
+        const gave = [...t.a.players.map((id) => `{p:${id}} (${l.players[id].position})`), ...t.a.picks.map(pickText)];
+        const got = [...t.b.players.map((id) => `{p:${id}} (${l.players[id].position})`), ...t.b.picks.map(pickText)];
+        const cutBefore = new Set(l.teams[d.team].roster);
+        executeTrade(l, c, t);
+        const cut = [...cutBefore].filter((id) => !l.teams[d.team].roster.includes(id) && !t.b.players.includes(id));
+        const body = [`YOU GET: ${got.join(', ') || 'nothing'}.`, `YOU GIVE: ${gave.join(', ') || 'nothing'}.`];
+        if (t.a.players.some((id) => (l.teams[me].dead ?? []).some((x) => x.playerId === id && x.year === c.season)))
+          body.push(`The signing bonus still owed to the players you traded stays on your season ${c.season} cap as dead money.`);
+        if (cut.length) body.push(`{t:${d.team}} released ${cut.map((id) => `{p:${id}}`).join(', ')} to make room.`);
+        this.news = contractReply(this.news, s.year, s.week, `TRADE WITH ${abbr}`, body);
+        void setLeague(l);
+        void setNews(this.news);
+        this.applyTeams();
+        return { kind: 'accept', message: `DONE. THE TRADE WITH ${abbr} IS COMPLETE (DETAILS IN YOUR INBOX).` };
+      },
+      onClose: () => this.openSeason(),
     });
   }
 

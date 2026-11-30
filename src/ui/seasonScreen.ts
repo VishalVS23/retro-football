@@ -68,6 +68,8 @@ export interface SeasonScreenOptions {
   };
   /** 6c-2: free agency (after the season): its stage, the pool, and the buttons. */
   fa?: FaScreen;
+  /** 6d-2: the trade screen (missing = the trade window is closed). */
+  onTrades?: () => void;
   /** Open on this view (e.g. back to the free agents after an offer). */
   startView?: 'fa';
 }
@@ -548,6 +550,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
         <button type="button" class="ss-nav" data-view="playoffs">PLAYOFFS</button>
         ${o.stats ? '<button type="button" class="ss-nav" data-view="stats">STATS</button>' : ''}
         ${faOpen ? '<button type="button" class="ss-nav" data-view="fa">FREE AGENTS</button>' : ''}
+        ${o.onTrades ? '<button type="button" class="ss-nav" data-act="trades">TRADES</button>' : ''}
         <button type="button" class="ss-nav" data-act="team">TEAM</button>
       </nav>
       <main class="ss-main"></main>
@@ -571,6 +574,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
     if (a === 'simweek') o.onSimWeek();
     if (a === 'next') o.onNextSeason();
     if (a === 'team') o.onTeam();
+    if (a === 'trades') o.onTrades?.();
     if (a === 'resign') o.resign?.onOpen();
     if (a === 'openfa') o.fa?.onOpen();
     if (a === 'nextday') o.fa?.onNextDay();

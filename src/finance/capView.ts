@@ -39,6 +39,8 @@ export interface CapView {
   rows: CapRow[];
   /** This season's dead money, biggest first. */
   dead: { name: string; amount: number }[];
+  /** 6d-2: the team's draft picks, soonest first ("S2 DRAFT · ROUND 1 (CHI)"). */
+  picks: string[];
 }
 
 /** 6b-2: where a player in his last season stands with you. */
@@ -102,7 +104,11 @@ export function capView(league: League, teamId: number, year: number, mine = fal
           return { id: p.id, name: fullName(p), pos: p.position, status: talkStatus(league, p, year), ask, grade: ask ? dealGrade(p, ask.perYear, ask.years, year + 1).grade : null, selectable: !!ask };
         })
     : [];
-  return { sheet: capSheet(league, teamId, year), expiring, rows, dead };
+  const picks = (league.picks ?? [])
+    .filter((p) => p.owner === teamId)
+    .sort((a, b) => a.year - b.year || a.round - b.round)
+    .map((p) => `SEASON ${p.year} DRAFT · ROUND ${p.round}${p.from !== teamId ? ` (FROM ${league.teams[p.from].abbr})` : ''}`);
+  return { sheet: capSheet(league, teamId, year), expiring, rows, dead, picks };
 }
 
 export interface ContractView {
