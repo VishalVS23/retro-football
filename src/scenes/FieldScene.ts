@@ -2719,7 +2719,7 @@ export class FieldScene extends Phaser.Scene {
    * A team's TEAM screen; with `playerId`, straight on his STATS tab (4c: tapped in the league leaders).
    * `fromSeason`: opened from the season screen (not during a game), so the user may release his own players (6a).
    */
-  private openTeamOf(teamId: number, playerId?: number, fromSeason = false, startView?: 'cap') {
+  private openTeamOf(teamId: number, playerId?: number, fromSeason = false, startView?: 'cap', onClose?: () => void) {
     const l = this.league;
     if (!l) return;
     const t = l.teams[teamId];
@@ -2729,12 +2729,13 @@ export class FieldScene extends Phaser.Scene {
       team: { abbr: t.abbr, city: t.city, nickname: t.nickname, color: t.colors[0], ...(t.plan && { plan: PLAN_WORDS[t.plan] }) },
       roster: rosterRows(l, t.id),
       practice: practiceRows(l, t.id),
-      onClose: () => {},
+      onClose: onClose ?? (() => {}),
       statsFor: (id) => this.playerStats(id, t.id),
       ...(playerId !== undefined && { startPlayerId: playerId, startTab: 'stats' as const }),
       ...(startView && { startView }),
       // 6d-2: TRADE FOR HIM on another team's players (from the season screen, while trading is open).
       ...(fromSeason &&
+        !onClose &&
         teamId !== l.userTeamId &&
         this.season &&
         tradeWindowOpen(this.season.week, seasonDone(this.season)) && { onTradeFor: (id: number) => this.openTrades(teamId, id) }),
@@ -3265,7 +3266,7 @@ export class FieldScene extends Phaser.Scene {
   }
 
   /** 6d-2: the trade screen (optionally with a team and one of its players already in). */
-  private openTrades(startTeam?: number, playerId?: number) {
+  private openTrades(startTeam?: number, playerId?: number, draft?: TradeDraft) {
     const l = this.league!;
     const s = this.season!;
     const me = l.userTeamId!;
@@ -3290,10 +3291,34 @@ export class FieldScene extends Phaser.Scene {
       note: over
         ? 'OFFSEASON: CONTRACTS COUNT FROM NEXT SEASON. PICKS ARE FOR THE NEXT 3 DRAFTS (STAGE 7 BRINGS THE DRAFT).'
         : `TRADE DEADLINE: AFTER WEEK ${TRADE_DEADLINE_WEEK}. PICKS ARE FOR THE NEXT 3 DRAFTS (STAGE 7 BRINGS THE DRAFT).`,
-      ...(startTeam !== undefined && { start: { team: startTeam, ...(playerId !== undefined && { get: [`p${playerId}`] }) } }),
+      ...(draft
+        ? { start: { team: draft.team, give: draft.give, get: draft.get } }
+        : startTeam !== undefined && { start: { team: startTeam, ...(playerId !== undefined && { get: [`p${playerId}`] }) } }),
+      // STATS on a player row: his profile, then back to this trade.
+      onPlayer: (id, d) => {
+        const team = l.teams.find((t) => t.roster.includes(id) || t.practice.includes(id));
+        if (team) this.openTeamOf(team.id, id, true, undefined, () => this.openTrades(undefined, undefined, d));
+        else this.openTrades(undefined, undefined, d);
+      },
       assets: (team) => {
         const c = ctx();
         const starters = new Set(rosterRows(l, team).filter((r) => r.starter).map((r) => r.player.id));
+        // A few season stats per player: his numbers and his average game rating (linemen have only that).
+        const totals = playerTotals(this.leagueStats.boxes);
+        const rated = new Map<number, [number, number]>();
+        for (const b of Object.values(this.leagueStats.boxes))
+          for (const side of b.teams)
+            for (const [pid, r] of Object.entries(side.ratings ?? {})) {
+              const x = rated.get(Number(pid)) ?? [0, 0];
+              rated.set(Number(pid), [x[0] + r / 10, x[1] + 1]);
+            }
+        const statsOf = (id: number) => {
+          const line = totals[id];
+          const r = rated.get(id);
+          const counted = line && Object.values(line).some((v) => v);
+          const parts = [...(counted ? [statSummary(line)] : []), ...(r ? [`${r[1]} GP`, `AVG RTG ${(r[0] / r[1]).toFixed(1)}`] : [])];
+          return parts.length ? `SEASON ${s.year}: ${parts.join(' · ')}` : `SEASON ${s.year}: NO GAMES YET`;
+        };
         const players: TradeItem[] = l.teams[team].roster
           .map((id) => l.players[id])
           // Only players who can be traded: a contract running into the money season, no new deal just agreed.
@@ -3304,6 +3329,7 @@ export class FieldScene extends Phaser.Scene {
             label: `${p.position} ${name(p.id)}`,
             sub: `AGE ${p.age} · ${'*'.repeat(ratingStars(currentAbility(p)))} · ${money(capHit(p.contract!, c.season) || p.contract!.salary)} · ${yearsLeft(p.contract!, c.season)} YR${yearsLeft(p.contract!, c.season) === 1 ? '' : 'S'}`,
             starter: starters.has(p.id),
+            stats: statsOf(p.id),
           }));
         const picks: TradeItem[] = (l.picks ?? [])
           .filter((p) => p.owner === team)

@@ -23,6 +23,8 @@ export interface TradeItem {
   label: string;
   sub: string;
   starter?: boolean;
+  /** A few season stats (players). */
+  stats?: string;
 }
 
 export interface TradeDraft {
@@ -50,7 +52,9 @@ export interface TradeScreenOptions {
   userTeamId: number;
   /** A note under the title (when the window closes). */
   note: string;
-  start?: { team: number; get?: string[] };
+  start?: { team: number; get?: string[]; give?: string[] };
+  /** A player's profile (tap his row); the scene reopens the trade screen with this draft afterwards. */
+  onPlayer?: (playerId: number, draft: TradeDraft) => void;
   assets: (team: number) => { players: TradeItem[]; picks: TradeItem[] };
   look: (d: TradeDraft) => TradeLook;
   onEnquire: (d: TradeDraft) => { give: string[] } | { message: string };
@@ -68,7 +72,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 export function openTradeScreen(o: TradeScreenOptions) {
   closeTradeScreen();
   let team: number | null = o.start?.team ?? null;
-  let give: string[] = [];
+  let give: string[] = o.start?.give ?? [];
   let get: string[] = o.start?.get ?? [];
   let picker: 'give' | 'get' | null = null;
   let message: { text: string; tone: 'good' | 'bad' | 'note' } | null = null;
@@ -85,6 +89,17 @@ export function openTradeScreen(o: TradeScreenOptions) {
     return [...a.players, ...a.picks];
   };
   const findItem = (side: 'give' | 'get', id: string) => itemsOf(side).find((x) => x.id === id);
+  /**
+   * One row: the player / pick (a player's opens his profile; a pick's does the same as the box) and,
+   * on the right, the box that adds (+) / takes out (X) / shows he's in (IN).
+   */
+  const itemRow = (x: TradeItem, box: string, act: string, on: boolean) => {
+    const player = x.id[0] === 'p' && !!o.onPlayer;
+    const body = `<span class="tr-ilabel">${esc(x.label)}${x.starter ? ' <b>STARTER</b>' : ''}</span><span class="tr-isub">${esc(x.sub)}</span>${x.stats ? `<span class="tr-istats">${esc(x.stats)}</span>` : ''}`;
+    return `<div class="tr-item${on ? ' on' : ''}">
+      <button type="button" class="tr-ibody" ${player ? `data-info="${x.id.slice(1)}"` : act}>${body}${player ? '<span class="tr-more">PROFILE &gt;</span>' : ''}</button>
+      <button type="button" class="tr-x" ${act}>${box}</button></div>`;
+  };
 
   const teamList = () => `
     <div class="tr-head"><div class="tr-title">TRADES · PICK A TEAM</div><button type="button" class="tr-btn red" data-act="close">&lt; BACK</button></div>
@@ -102,7 +117,7 @@ export function openTradeScreen(o: TradeScreenOptions) {
     const rows = ids
       .map((id) => findItem(side, id))
       .filter((x): x is TradeItem => !!x)
-      .map((x) => `<button type="button" class="tr-item in" data-remove="${side}:${x.id}"><span class="tr-ilabel">${esc(x.label)}</span><span class="tr-isub">${esc(x.sub)}</span><span class="tr-x">X</span></button>`)
+      .map((x) => itemRow(x, 'X', `data-remove="${side}:${x.id}"`, true))
       .join('');
     const who = side === 'give' ? 'YOU GIVE' : `YOU GET (${esc(info(team!).abbr)})`;
     return `<div class="tr-col"><div class="tr-h">${who}</div>${rows || '<div class="tr-empty">NOTHING YET</div>'}
@@ -113,8 +128,7 @@ export function openTradeScreen(o: TradeScreenOptions) {
     const side = picker!;
     const chosen = new Set(side === 'give' ? give : get);
     const a = o.assets(side === 'give' ? me : team!);
-    const row = (x: TradeItem) =>
-      `<button type="button" class="tr-item${chosen.has(x.id) ? ' on' : ''}" data-toggle="${x.id}"><span class="tr-ilabel">${esc(x.label)}${x.starter ? ' <b>STARTER</b>' : ''}</span><span class="tr-isub">${esc(x.sub)}</span><span class="tr-x">${chosen.has(x.id) ? 'IN' : '+'}</span></button>`;
+    const row = (x: TradeItem) => itemRow(x, chosen.has(x.id) ? 'IN' : '+', `data-toggle="${x.id}"`, chosen.has(x.id));
     return `
       <div class="tr-head"><div class="tr-title">${side === 'give' ? 'ADD FROM YOUR TEAM' : `ADD FROM ${esc(info(team!).abbr)}`}</div><button type="button" class="tr-btn go" data-act="donepick">DONE</button></div>
       <div class="tr-h">PLAYERS</div><div class="tr-list">${a.players.map(row).join('') || '<div class="tr-empty">NONE</div>'}</div>
@@ -162,6 +176,13 @@ export function openTradeScreen(o: TradeScreenOptions) {
 
   el.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
+    const inf = t.closest<HTMLElement>('[data-info]');
+    if (inf && o.onPlayer && team !== null) {
+      const d = { team, give, get };
+      closeTradeScreen();
+      o.onPlayer(Number(inf.dataset.info), d);
+      return;
+    }
     const tm = t.closest<HTMLElement>('[data-team]');
     if (tm) {
       team = Number(tm.dataset.team);

@@ -144,25 +144,36 @@
   gap: 3px;
 }
 .tr-item {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: auto auto;
-  column-gap: 6px;
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
   width: 100%;
   margin-bottom: 3px;
-  padding: 4px 6px;
-  font-size: 8px;
-  text-align: left;
   background: var(--tr-card);
   border: 2px solid var(--tr-navy);
   border-radius: 3px;
 }
-.tr-item.on,
-.tr-item.in {
+.tr-item.on {
   border-color: var(--tr-gold);
 }
-.tr-ilabel {
-  grid-column: 1;
+.tr-ibody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 6px;
+  font-size: 8px;
+  text-align: left;
+  background: none;
+  border: none;
+}
+.tr-ilabel,
+.tr-isub,
+.tr-istats {
+  max-width: 100%;
+  line-height: 1.6;
+  padding-bottom: 1px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -173,19 +184,28 @@
   color: #3fbf5f;
 }
 .tr-isub {
-  grid-column: 1;
-  margin-top: 2px;
   font-size: 7px;
   color: var(--tr-dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.tr-istats {
+  font-size: 7px;
+  color: var(--tr-gold);
+}
+.tr-more {
+  font-size: 7px;
+  color: #7fb8ff;
 }
 .tr-x {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  align-self: center;
-  color: var(--tr-gold);
+  flex: none;
+  width: 36px;
+  font-size: 10px;
+  color: var(--tr-navy) !important;
+  background: var(--tr-gold);
+  border: none;
+  border-left: 2px solid var(--tr-navy);
+}
+.tr-item.on .tr-x {
+  background: #3fbf5f;
 }
 .tr-empty {
   font-size: 8px;
