@@ -198,6 +198,7 @@ import { askFor, bidRoom, FA, PLAN_WORDS, finishFreeAgency, interest, isOver as 
 import { GRADE_SHORT } from '../finance/negotiation';
 import { stars as ratingStars } from '../players/display';
 import { ACTIVE_MAX } from '../players/positions';
+import { canDemote, canPromote, demote, practiceYear, promote } from '../finance/practice';
 import type { FaRow, FaScreen } from '../ui/seasonScreen';
 import { capView, contractView } from '../finance/capView';
 import { AGENCIES, agencyOf, askingPrice, mainPriority, PRIORITY_WORDS, ratedGames, respond, seasonForm, STYLE_WORDS, wouldStart, type Ask } from '../finance/agents';
@@ -2734,6 +2735,17 @@ export class FieldScene extends Phaser.Scene {
         },
         ...(mine && {
           onNegotiate: (id: number) => this.openNegotiation(id, teamId),
+          // 6c-3a: practice squad <-> active roster (checked again here).
+          onMove: (id: number, kind: 'promote' | 'demote') => {
+            const ok = kind === 'promote' ? canPromote(l, t.id, id, year).ok : canDemote(l, t.id, id, year).ok;
+            if (ok) {
+              if (kind === 'promote') promote(l, t.id, id, year);
+              else demote(l, t.id, id, year);
+              void setLeague(l);
+              this.applyTeams();
+            }
+            this.openTeamOf(teamId, undefined, fromSeason);
+          },
           // 6b: sign several at once at exactly what they ask (a sure yes, so at once even in the season).
           onSignAsks: (ids: number[]) => this.signAtAsk(ids, teamId),
           // 6b-3: the franchise tag (re-sign window only; checked again here).
@@ -2976,6 +2988,8 @@ export class FieldScene extends Phaser.Scene {
       earned: (p, key, target) => (key === 'games' ? (last.games.get(p.id) ?? 0) : ((last.totals[p.id] as Record<string, number> | undefined)?.[key] ?? 0)) >= target,
     });
     const signed = fillRosters(l, this.saveSeed, year, me);
+    // 6c-3a: practice squads: AI teams keep their young prospects, everyone fills empty spots.
+    const practice = practiceYear(l, this.saveSeed, year, me);
     const hit = (id: number) => {
       const c = l.players[id].contract;
       return c ? `${money(capHit(c, year))}, ${c.years} YR${c.years === 1 ? '' : 'S'}` : '';
@@ -2984,7 +2998,10 @@ export class FieldScene extends Phaser.Scene {
     this.news = contractNews(this.news, year, {
       resigned: [...done[me].extended, ...done[me].resigned].map(tag),
       left: [...(opened?.teams[me].left ?? []), ...done[me].left].map((id) => ({ id, text: l.players[id].position })),
-      signed: signed.filter((s) => s.teamId === me).map((s) => tag(s.playerId)),
+      signed: [
+        ...signed.filter((s) => s.teamId === me).map((s) => tag(s.playerId)),
+        ...practice[me].signed.map((id) => ({ id, text: `${l.players[id].position}, practice squad` })),
+      ],
       cap: money(capFor(year)),
     });
   }

@@ -2,6 +2,7 @@
  * What the CAP view and the CONTRACT tab show (Stage 6a). Pure logic.
  */
 import { fullName, type Player } from '../players/player';
+import { canDemote, canPromote } from './practice';
 import { canTag, dealGrade, type DealGrade, type Grade, type TagCheck } from './negotiation';
 import { AGENCIES, agencyOf, mainPriority, PRIORITY_WORDS, STYLE_WORDS, type Ask } from './agents';
 import type { Position } from '../players/positions';
@@ -139,6 +140,9 @@ export interface ContractView {
   demand: boolean;
   /** 6b: the assistant GM on his current deal (seasons left). */
   grade: DealGrade | null;
+  /** 6c-3a (your team): move him up from / down to the practice squad (null = not shown). */
+  promote: ReleaseCheck | null;
+  demote: ReleaseCheck | null;
 }
 
 export function contractView(
@@ -184,5 +188,7 @@ export function contractView(
     tag: releaseAllowed && window && last && !p.extension && !league.teams[teamId].practice.includes(playerId) ? canTag(league, teamId, p, year) : null,
     demand,
     grade: rows.length ? dealGrade(p, rows.reduce((a, r) => a + r.capHit, 0) / rows.length, rows.length, year) : null,
+    promote: releaseAllowed && league.teams[teamId].practice.includes(playerId) ? canPromote(league, teamId, playerId, year) : null,
+    demote: releaseAllowed && league.teams[teamId].roster.includes(playerId) ? canDemote(league, teamId, playerId, year) : null,
   };
 }

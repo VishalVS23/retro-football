@@ -362,7 +362,7 @@ export function startContractYear(league: League, seed: number, year: number, op
       }
     }
     const expired = (ids: number[]) => ids.map((id) => league.players[id]).filter((p) => !p.contract || lastYear(p.contract) < year);
-    for (const p of expired(t.practice)) p.contract = practiceContract(rng, year);
+    // 6c-3a: expiring practice deals are handled by practice.ts `practiceYear` (keep, let go, fill).
     let due = expired(t.roster).sort((a, b) => currentAbility(b) - currentAbility(a));
     if (t.id === opts.userTeamId) {
       // Your players re-sign only through the contract sheet: the rest leave.

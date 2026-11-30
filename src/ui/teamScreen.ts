@@ -46,6 +46,8 @@ export interface TeamScreenOptions {
     onTag?: (playerId: number) => void;
     /** 6b: signs these players at their asking price; returns a line for the screen. */
     onSignAsks?: (playerIds: number[]) => string;
+    /** 6c-3a: moves him up from / down to the practice squad (the screen is then opened again by the caller). */
+    onMove?: (playerId: number, kind: 'promote' | 'demote') => void;
   };
 }
 
@@ -246,11 +248,22 @@ function contractHtml(c: ContractView | null, confirm: boolean, tagConfirm = fal
           : ''
       }
     </div>
+    ${moveHtml(c)}
     <div class="ts-section">
       <div class="ts-h">IF RELEASED NOW</div>
       <div class="ts-text">DEAD MONEY ${money(c.dead)} ON THIS SEASON&#39;S CAP. THIS SEASON IT ${saved}.</div>
       ${release}
     </div>`;
+}
+
+/** 6c-3a: PROMOTE (practice squad -> active) / MOVE TO PRACTICE (active -> practice squad). */
+function moveHtml(c: ContractView): string {
+  const one = (check: ContractView['promote'], act: string, label: string, note: string) =>
+    !check ? '' : check.ok ? `<div class="ts-text">${note}</div><button type="button" class="ts-negotiate" data-act="${act}">${label}</button>` : `<div class="ts-text">${label}: ${esc(check.reason)}.</div>`;
+  const html =
+    one(c.promote, 'promote', 'PROMOTE TO THE ACTIVE ROSTER', 'HE MOVES UP TO THE ACTIVE ROSTER ON THE ACTIVE MINIMUM SALARY FOR THE SEASONS HE HAS LEFT.') +
+    one(c.demote, 'demote', 'MOVE TO PRACTICE SQUAD', 'HE MOVES DOWN TO THE PRACTICE SQUAD ON THE PRACTICE SALARY FOR THE SEASONS HE HAS LEFT.');
+  return html ? `<div class="ts-section"><div class="ts-h">ROSTER MOVE</div>${html}</div>` : '';
 }
 
 function profileHtml(r: RosterRow, tab: Tab, backLabel: string, stats?: PlayerStatsInfo, contract?: { view: ContractView | null; confirm: boolean; tagConfirm?: boolean }): string {
@@ -469,6 +482,12 @@ export function openTeamScreen(o: TeamScreenOptions) {
       keepScroll = true;
       o.finance.onTag(player.player.id);
       render();
+      return;
+    }
+    if ((act === 'promote' || act === 'demote') && player && o.finance?.onMove) {
+      const id = player.player.id;
+      closeTeamScreen();
+      o.finance.onMove(id, act);
       return;
     }
     if (act === 'negotiate' && player && o.finance?.onNegotiate) {
