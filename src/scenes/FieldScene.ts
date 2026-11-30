@@ -194,7 +194,7 @@ import { closeChooseTeam, openChooseTeam } from '../ui/chooseTeam';
 import { closeTeamScreen, openTeamScreen, refreshTeamScreen } from '../ui/teamScreen';
 import { closeContractSheet, openContractSheet, type SheetResult } from '../ui/contractSheet';
 import { canRelease, capFor, capHit, capSheet, yearsLeft, ensureContracts, fillRosters, money, releasePlayer, startContractYear } from '../finance/contracts';
-import { askFor, bidRoom, FA, PLAN_WORDS, finishFreeAgency, interest, isOver as faOver, nextDay, openFreeAgency, placeBid, roleOn, withdrawBid, type FaContext, type FaEvent } from '../finance/freeAgency';
+import { askFor, bidRoom, FA, inSeasonCheck, inSeasonOpen, inSeasonPrice, PLAN_WORDS, signInSeason, finishFreeAgency, interest, isOver as faOver, nextDay, openFreeAgency, placeBid, roleOn, withdrawBid, type FaContext, type FaEvent } from '../finance/freeAgency';
 import { GRADE_SHORT } from '../finance/negotiation';
 import { stars as ratingStars } from '../players/display';
 import { ACTIVE_MAX } from '../players/positions';
@@ -3031,6 +3031,8 @@ export class FieldScene extends Phaser.Scene {
     const totals = playerTotals(this.leagueStats.boxes);
     const teamOf = new Map<number, number>();
     for (const t of l.teams) for (const id of [...t.roster, ...t.practice]) teamOf.set(id, t.id);
+    // 6c-3c: free agents stay in the leaders (an FA tag, team -1); retired players don't.
+    for (const id of l.freeAgents ?? []) teamOf.set(id, -1);
     const out: SeasonStatsData = {
       leaders: LEADER_CATS.map((c) => ({
         label: c.label,
@@ -3192,6 +3194,8 @@ export class FieldScene extends Phaser.Scene {
         },
         fa: this.faScreen(),
       }),
+      // 6c-3c: the regular season's market (one-season deals, answered at once).
+      ...(!seasonDone(s) && inSeasonOpen(s.week) && { fa: this.inSeasonFa() }),
       ...(startView && { startView }),
       pastSeasons: this.leagueStats.seasons ?? [],
       stats: () => this.seasonStats(),
@@ -3218,6 +3222,119 @@ export class FieldScene extends Phaser.Scene {
         },
         onTeam: (teamId) => this.openTeamOf(teamId, undefined, true),
       },
+    });
+  }
+
+  /** 6c-3c: the FREE AGENTS view in the regular season. */
+  private inSeasonFa(): FaScreen {
+    const l = this.league!;
+    const s = this.season!;
+    const me = l.userTeamId!;
+    return {
+      phase: 'season',
+      day: 0,
+      days: 0,
+      label: `WEEK ${s.week}`,
+      note: 'PRICE = WHAT HE TAKES FOR THE REST OF THIS SEASON (ONE-SEASON DEALS). IT DROPS EVERY WEEK. HE ANSWERS AT ONCE. CLOSES AFTER WEEK 18.',
+      room: money(capSheet(l, me, s.year).space),
+      offers: 0,
+      signed: 0,
+      rows: () =>
+        (l.freeAgents ?? [])
+          .map((id) => l.players[id])
+          .sort((a, b) => currentAbility(b) - currentAbility(a) || a.id - b.id)
+          .map((p) => {
+            const price = inSeasonPrice(p, s.year, s.week);
+            const g = dealGrade(p, price, 1, s.year).grade;
+            const from = l.fa?.lastTeam[p.id];
+            return {
+              id: p.id,
+              name: `${p.firstName[0]}. ${p.lastName}`.toUpperCase(),
+              pos: p.position,
+              age: p.age,
+              stars: ratingStars(currentAbility(p)),
+              ask: money(price),
+              years: 1,
+              grade: GRADE_SHORT[g],
+              gradeKey: g,
+              interest: 0,
+              mine: null,
+              from: from === undefined ? null : l.teams[from].abbr,
+            };
+          }),
+      onOpen: () => {},
+      onNextDay: () => {},
+      onPlayer: (id) => this.openInSeasonSheet(id),
+    };
+  }
+
+  /** 6c-3c: the contract sheet for a free agent in the season: one season, his price, answered at once. */
+  private openInSeasonSheet(playerId: number) {
+    const l = this.league!;
+    const s = this.season!;
+    const me = l.userTeamId!;
+    if (!inSeasonOpen(s.week) || !(l.freeAgents ?? []).includes(playerId)) return;
+    const p = l.players[playerId];
+    const year = s.year;
+    const week = s.week;
+    const price = inSeasonPrice(p, year, week);
+    const agency = AGENCIES[agencyOf(p)];
+    const name = `${p.firstName[0]}. ${p.lastName}`.toUpperCase();
+    const space = capSheet(l, me, year).space;
+    const signed = (practice: boolean, perYear: number) => {
+      this.news = contractReply(this.news, year, week, `YOU SIGN ${name}`, [
+        practice
+          ? `{p:${playerId}} (${p.position}) joins your practice squad for the rest of season ${year} at the practice minimum.`
+          : `{p:${playerId}} (${p.position}) signs for the rest of season ${year}: ${money(perYear)}. He's a free agent again after the season.`,
+      ]);
+      void setLeague(l);
+      void setNews(this.news);
+      this.applyTeams();
+    };
+    openContractSheet({
+      title: 'FREE AGENT CONTRACT',
+      name: `${p.firstName} ${p.lastName}`,
+      pos: p.position,
+      age: p.age,
+      agent: agency.name,
+      agentStyle: STYLE_WORDS[agency.style],
+      priority: PRIORITY_WORDS[mainPriority(p)],
+      start: year,
+      ask: { perYear: price, years: 1, guarantee: 0 },
+      range: [price, price],
+      wantsLine: `HE TAKES ${money(price)} FOR THE REST OF SEASON ${year}. HIS PRICE DROPS EACH WEEK.`,
+      fixedYears: 1,
+      expected: roleOn(l, me, p),
+      milestone: MILESTONES[p.position].label,
+      advise: (offer) => ({ ...dealGrade(p, offer.perYear, 1, year), warnings: [] }),
+      instant: true,
+      sendLabel: 'SIGN HIM',
+      status: null,
+      walked: false,
+      pending: false,
+      nextCap: capFor(year),
+      nextCommitted: capFor(year) - space,
+      onSend: (offer) => {
+        const check = inSeasonCheck(l, me, p, year, week, offer.perYear, false);
+        if (!check.ok) return { kind: 'blocked', message: `${check.reason}.` };
+        if (offer.perYear < price) return { kind: 'counter', ask: { perYear: price, years: 1, guarantee: 0 }, message: `NOT ENOUGH. HE TAKES ${money(price)} FOR THE REST OF THE SEASON.` };
+        signInSeason(l, me, p, year, offer, false);
+        signed(false, offer.perYear);
+        return { kind: 'accept', message: `SIGNED: ${money(offer.perYear)} FOR THE REST OF SEASON ${year}.` };
+      },
+      ...(p.age <= 25 && {
+        extra: {
+          label: 'SIGN TO PRACTICE SQUAD',
+          onClick: () => {
+            const check = inSeasonCheck(l, me, p, year, week, 0, true);
+            if (!check.ok) return { kind: 'blocked' as const, message: `${check.reason}.` };
+            signInSeason(l, me, p, year, { perYear: 0, years: 1, guarantee: 0, role: 'prospect', incentive: 0 }, true);
+            signed(true, 0);
+            return { kind: 'accept' as const, message: `SIGNED TO YOUR PRACTICE SQUAD FOR THE REST OF SEASON ${year}.` };
+          },
+        },
+      }),
+      onClose: () => this.openSeason(undefined, 'fa'),
     });
   }
 

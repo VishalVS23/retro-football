@@ -667,3 +667,12 @@
     padding: 6px 6px;
   }
 }
+
+/* 6c-3c: a leader with no team */
+.ss-fatag {
+  display: inline-block;
+  width: 16px;
+  font-size: 7px;
+  text-align: center;
+  color: var(--ss-dim);
+}

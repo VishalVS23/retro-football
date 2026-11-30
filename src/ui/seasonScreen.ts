@@ -93,7 +93,11 @@ export interface FaRow {
   from: string | null;
 }
 export interface FaScreen {
-  phase: 'closed' | 'open' | 'over';
+  /** 6c-3c: 'season' = the regular season's market (one-season deals, answered at once). */
+  phase: 'closed' | 'open' | 'over' | 'season';
+  /** 6c-3c: the title's second part and the note under the chips. */
+  label?: string;
+  note?: string;
   day: number;
   days: number;
   /** Your cap room next season after your offers out, offers out, and players signed with you so far. */
@@ -122,6 +126,7 @@ export interface RecordCell {
 }
 export interface SeasonStatsData {
   records?: { label: string; game: RecordCell; season: RecordCell }[];
+  /** teamId -1 = no team (6c-3c: shown with an FA tag). */
   leaders: { label: string; decimals?: boolean; rows: { id: number; name: string; pos: string; teamId: number; value: number }[] }[];
   teams: TeamTotals[];
 }
@@ -161,7 +166,8 @@ const pctText = (p: number) => (p >= 1 ? '1.000' : p.toFixed(3).replace(/^0/, ''
 
 export function openSeasonScreen(o: SeasonScreenOptions) {
   closeSeasonScreen();
-  let view: View = o.startView && o.fa?.phase === 'open' ? o.startView : 'season';
+  const faOpen = o.fa?.phase === 'open' || o.fa?.phase === 'season';
+  let view: View = o.startView && faOpen ? o.startView : 'season';
   let conf = o.teams[o.userTeamId].conference;
   let weekDetail: number | null = null;
   let busy = false;
@@ -245,19 +251,19 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
           <span class="ss-faask">${esc(r.ask)}<small>${r.years} YR${r.years === 1 ? '' : 'S'}</small></span>
           <span class="ss-fagrade g-${r.gradeKey}">${esc(r.grade)}</span>
           <span class="ss-faint">${r.interest ? `${r.interest} TEAM${r.interest === 1 ? '' : 'S'}` : '-'}</span>
-          <span class="ss-famine">${r.mine ? `YOU ${esc(r.mine)}` : 'OFFER &gt;'}</span>
+          <span class="ss-famine">${r.mine ? `YOU ${esc(r.mine)}` : fa.phase === 'season' ? 'SIGN &gt;' : 'OFFER &gt;'}</span>
         </button>`,
       )
       .join('');
     const more = list.length > FA_SHOW ? `<div class="ss-note">THE BEST ${FA_SHOW} OF ${list.length} SHOWN. PICK A POSITION TO SEE MORE.</div>` : '';
     return `
       <div class="ss-head">
-        <div class="ss-title">FREE AGENTS · DAY ${fa.day} OF ${fa.days} · ROOM ${esc(fa.room)}</div>
+        <div class="ss-title">FREE AGENTS · ${fa.label ? esc(fa.label) : `DAY ${fa.day} OF ${fa.days}`} · ROOM ${esc(fa.room)}</div>
       </div>
       <div class="ss-cats">${FA_POS.map((p) => `<button type="button" class="ss-chip${faPos === p ? ' on' : ''}" data-fapos="${p}">${p === 'MINE' ? 'YOUR OFFERS' : p}</button>`).join('')}</div>
-      <div class="ss-note">ASK = WHAT HE WANTS FROM YOU A SEASON. TEAMS = OTHER TEAMS WITH AN OFFER OUT (YOU DON'T SEE HOW MUCH).</div>
+      <div class="ss-note">${fa.note ? esc(fa.note) : "ASK = WHAT HE WANTS FROM YOU A SEASON. TEAMS = OTHER TEAMS WITH AN OFFER OUT (YOU DON'T SEE HOW MUCH)."}</div>
       <div class="ss-falist">${rows || '<div class="ss-note">NOBODY HERE.</div>'}</div>${more}
-      <div class="ss-btns"><button type="button" class="ss-btn go" data-act="nextday">${fa.day === fa.days ? 'FINISH FREE AGENCY' : 'NEXT DAY'} &gt;</button></div>`;
+      ${fa.phase === 'open' ? `<div class="ss-btns"><button type="button" class="ss-btn go" data-act="nextday">${fa.day === fa.days ? 'FINISH FREE AGENCY' : 'NEXT DAY'} &gt;</button></div>` : ''}`;
   };
 
   const seasonView = () => {
@@ -419,7 +425,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
         ? c.rows
             .map(
               (r, i) => `<button type="button" class="ss-leader${r.teamId === me ? ' mine' : ''}" data-player="${r.id}">
-                <span class="ss-rank">${i + 1}</span>${logo(r.teamId, 16)}<span class="ss-labbr">${esc(t(r.teamId).abbr)}</span>
+                <span class="ss-rank">${i + 1}</span>${r.teamId >= 0 ? `${logo(r.teamId, 16)}<span class="ss-labbr">${esc(t(r.teamId).abbr)}</span>` : '<span class="ss-fatag">FA</span><span class="ss-labbr"></span>'}
                 <span class="ss-lpos">${esc(r.pos)}</span><span class="ss-lname">${esc(r.name)}</span><b>${c.decimals ? r.value.toFixed(1) : r.value}</b></button>`,
             )
             .join('')
@@ -541,7 +547,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
         <button type="button" class="ss-nav" data-view="schedule">SCHEDULE</button>
         <button type="button" class="ss-nav" data-view="playoffs">PLAYOFFS</button>
         ${o.stats ? '<button type="button" class="ss-nav" data-view="stats">STATS</button>' : ''}
-        ${o.fa?.phase === 'open' ? '<button type="button" class="ss-nav" data-view="fa">FREE AGENTS</button>' : ''}
+        ${faOpen ? '<button type="button" class="ss-nav" data-view="fa">FREE AGENTS</button>' : ''}
         <button type="button" class="ss-nav" data-act="team">TEAM</button>
       </nav>
       <main class="ss-main"></main>

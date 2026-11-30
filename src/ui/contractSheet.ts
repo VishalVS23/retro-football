@@ -48,6 +48,12 @@ export interface ContractSheetOptions {
   onWithdraw?: () => string;
   /** 6c-2: the title (default PLAYER CONTRACT). */
   title?: string;
+  /** 6c-3c: the deal's length can't change (in-season signings: 1 season). */
+  fixedYears?: number;
+  /** 6c-3c: a second way to sign (SIGN TO PRACTICE SQUAD). */
+  extra?: { label: string; onClick: () => SheetResult };
+  /** 6c-3c: the line under the title about what he wants (default: HE WANTS range, seasons, guarantee). */
+  wantsLine?: string;
 }
 
 let close: (() => void) | null = null;
@@ -62,7 +68,7 @@ export function openContractSheet(o: ContractSheetOptions) {
   let ask = o.ask;
   let range = o.range;
   const offer: SheetOffer = o.current ? { ...o.current } : {
-    years: Math.min(5, Math.max(1, ask.years)),
+    years: o.fixedYears ?? Math.min(5, Math.max(1, ask.years)),
     perYear: Math.round(ask.perYear / moneyStep(ask.perYear)) * moneyStep(ask.perYear),
     guarantee: Math.round(ask.guarantee * 20) / 20,
     role: o.expected,
@@ -87,12 +93,12 @@ export function openContractSheet(o: ContractSheetOptions) {
           <div class="cs-title">${o.title ?? 'PLAYER CONTRACT'} · FROM SEASON ${o.start}</div>
           <div class="cs-who"><b>${esc(o.name.toUpperCase())}</b> · ${o.pos} · AGE ${o.age}</div>
           <div class="cs-line">AGENT: ${esc(o.agent.toUpperCase())} (${o.agentStyle}) · CARES MOST ABOUT ${o.priority}</div>
-          <div class="cs-line">HE WANTS: ${money(range[0])} - ${money(range[1])} A SEASON, ${ask.years} SEASON${ask.years === 1 ? '' : 'S'}, ~${Math.round(ask.guarantee * 100)}% GUARANTEED</div>
+          <div class="cs-line">${o.wantsLine ? esc(o.wantsLine) : `HE WANTS: ${money(range[0])} - ${money(range[1])} A SEASON, ${ask.years} SEASON${ask.years === 1 ? '' : 'S'}, ~${Math.round(ask.guarantee * 100)}% GUARANTEED`}</div>
           <div class="cs-grid">
             <span class="cs-label">SALARY</span>
             <span class="cs-step"><button type="button" class="cs-pm" data-money="-1">-</button><b>${money(offer.perYear)}</b><button type="button" class="cs-pm" data-money="1">+</button> A SEASON</span>
             <span class="cs-label">SEASONS</span>
-            <span class="cs-opts">${[1, 2, 3, 4, 5].map((y) => btn(`data-years="${y}"`, `${y} YR`, offer.years === y)).join('')}</span>
+            <span class="cs-opts">${(o.fixedYears ? [o.fixedYears] : [1, 2, 3, 4, 5]).map((y) => btn(`data-years="${y}"`, `${y} YR`, offer.years === y)).join('')}${o.fixedYears ? '<span class="cs-small">IN-SEASON DEALS RUN TO THE END OF THIS SEASON</span>' : ''}</span>
             <span class="cs-label">GUARANTEED</span>
             <span class="cs-step"><button type="button" class="cs-pm" data-g="-1">-</button><b>${Math.round(offer.guarantee * 100)}%</b><button type="button" class="cs-pm" data-g="1">+</button> ${money(Math.round(offer.perYear * offer.years * offer.guarantee))}</span>
             <span class="cs-label">ROLE</span>
@@ -106,6 +112,7 @@ export function openContractSheet(o: ContractSheetOptions) {
           <div class="cs-btns">
             <button type="button" class="cs-send" data-act="send" ${done ? 'disabled' : ''}>${o.sendLabel ?? (o.instant ? 'SEND OFFER' : 'SEND OFFER (ANSWER AFTER THIS WEEK)')}</button>
             ${o.onWithdraw && !withdrawn ? '<button type="button" class="cs-close" data-act="withdraw">WITHDRAW</button>' : ''}
+            ${o.extra ? `<button type="button" class="cs-extra" data-act="extra" ${done ? 'disabled' : ''}>${esc(o.extra.label)}</button>` : ''}
             <button type="button" class="cs-close" data-act="close">CLOSE</button>
           </div>
           ${signed ? `<div class="cs-stamp">SIGNED</div>` : ''}
@@ -128,6 +135,17 @@ export function openContractSheet(o: ContractSheetOptions) {
       return;
     }
     if (done && t.dataset.act !== 'close') return;
+    if (t.dataset.act === 'extra' && o.extra) {
+      const r = o.extra.onClick();
+      message = r.message;
+      tone = r.kind === 'accept' ? 'good' : 'bad';
+      if (r.kind === 'accept') {
+        signed = true;
+        done = true;
+      }
+      render();
+      return;
+    }
     if (t.dataset.money) {
       const step = moneyStep(offer.perYear + (t.dataset.money === '-1' ? -1 : 0));
       offer.perYear = Math.max(step, offer.perYear + Number(t.dataset.money) * step);

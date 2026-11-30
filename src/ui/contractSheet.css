@@ -148,6 +148,21 @@
   background: #b8b0a0;
   cursor: default;
 }
+.cs-extra {
+  font: inherit;
+  font-size: 8px;
+  padding: 9px 12px;
+  color: #0d1b2a;
+  background: #7fb8ff;
+  border: 2px solid #0d1b2a;
+  border-radius: 3px;
+  box-shadow: 0 3px 0 #0d1b2a;
+  cursor: pointer;
+}
+.cs-extra:disabled {
+  background: #b8b0a0;
+  cursor: default;
+}
 .cs-close {
   padding: 9px 12px;
   background: #d64545;

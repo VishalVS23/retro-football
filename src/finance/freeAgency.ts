@@ -16,7 +16,9 @@
  */
 import { createRng, type Rng } from '../sim/rng';
 import { currentAbility, type Player } from '../players/player';
-import { ACTIVE_MAX, PEAK_AGE, ROSTER_TARGET, STARTERS } from '../players/positions';
+import { ACTIVE_MAX, PEAK_AGE, PRACTICE_MAX, ROSTER_TARGET, STARTERS } from '../players/positions';
+import { PRACTICE } from './practice';
+const PRACTICE_AGE = PRACTICE.maxAge;
 import { teamRatings, FILLER_QUALITY, type League } from '../league/league';
 import { askingPrice, offerWorth, wouldStart, type Ask } from './agents';
 import { capFor, floorFor, hitIn, lastYear, makeContract, marketValue, minSalary, MARKET, MAX_OVERPAY } from './contracts';
@@ -448,3 +450,56 @@ export function sanitizeFa(raw: unknown, players: number, teams: number): FreeAg
   return f;
 }
 
+
+/** 6c-3c: signing free agents in the regular season (one-season deals, answered at once). */
+export const IN_SEASON = {
+  /** The last week you can sign anyone (no signings in the playoffs). */
+  lastWeek: 18,
+  /** His price in week 1: this share of his market value, dropping weeklyDrop a week, never below the minimum. */
+  startShare: 0.7,
+  weeklyDrop: 0.05,
+};
+
+/** Is the in-season market open in this week? */
+export const inSeasonOpen = (week: number) => week >= 1 && week <= IN_SEASON.lastWeek;
+
+/** His price for the rest of this season ($K), rounded to $100K. */
+export function inSeasonPrice(p: Player, year: number, week: number): number {
+  const share = Math.max(0, IN_SEASON.startShare - IN_SEASON.weeklyDrop * (week - 1));
+  return Math.max(minSalary(year), Math.round((marketValue(p, year) * share) / 100) * 100);
+}
+
+export type SignCheck = { ok: true } | { ok: false; reason: string };
+
+/** Can this team sign him now, to the active roster at `perYear`, or (practice) to the practice squad? */
+export function inSeasonCheck(league: League, teamId: number, p: Player, year: number, week: number, perYear: number, practice: boolean): SignCheck {
+  const t = league.teams[teamId];
+  if (!inSeasonOpen(week)) return { ok: false, reason: 'THE MARKET IS CLOSED UNTIL FREE AGENCY' };
+  if (!(league.freeAgents ?? []).includes(p.id)) return { ok: false, reason: 'HE IS NOT A FREE AGENT' };
+  const space = spaceIn(league, teamId, year);
+  if (practice) {
+    if (p.age > PRACTICE_AGE) return { ok: false, reason: `ONLY PLAYERS ${PRACTICE_AGE} OR YOUNGER GO ON THE PRACTICE SQUAD` };
+    if (t.practice.length >= PRACTICE_MAX) return { ok: false, reason: `THE PRACTICE SQUAD IS FULL (${PRACTICE_MAX})` };
+    if (space < minSalary(year, true)) return { ok: false, reason: 'NOT ENOUGH CAP ROOM THIS SEASON' };
+    return { ok: true };
+  }
+  if (t.roster.length >= ACTIVE_MAX) return { ok: false, reason: `YOUR ROSTER IS FULL (${ACTIVE_MAX}): RELEASE SOMEONE FIRST` };
+  if (space < perYear) return { ok: false, reason: `NOT ENOUGH CAP ROOM THIS SEASON (${Math.round(space / 100) / 10}M LEFT)` };
+  return { ok: true };
+}
+
+/** Signs him for the rest of this season: a one-season deal (or a practice deal). Changes the league in place. */
+export function signInSeason(league: League, teamId: number, p: Player, year: number, offer: SheetOffer, practice: boolean): void {
+  const t = league.teams[teamId];
+  if (practice) {
+    p.contract = { signed: year, years: 1, salary: minSalary(year, true), bonus: 0, guaranteed: 0 };
+    t.practice = [...t.practice, p.id];
+  } else {
+    p.contract = contractFromOffer({ ...offer, years: 1 }, year, MILESTONES[p.position]);
+    p.promise = { role: offer.role, year };
+    t.roster = [...t.roster, p.id];
+  }
+  delete p.faSince;
+  delete p.extension;
+  league.freeAgents = (league.freeAgents ?? []).filter((id) => id !== p.id);
+}

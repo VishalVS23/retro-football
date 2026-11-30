@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { generateLeague, teamRatings, type League } from '../league/league';
 import { ACTIVE_MAX } from '../players/positions';
 import { currentAbility } from '../players/player';
-import { capFor, capSheet, ensureContracts, fillRosters, lastYear, releasePlayer, startContractYear } from './contracts';
-import { bidRatio, FA, finishFreeAgency, isOver, nextDay, openFreeAgency, placeBid, teamPlans, type Bid, type FaContext } from './freeAgency';
+import { capFor, capHit, capSheet, ensureContracts, fillRosters, lastYear, marketValue, minSalary, releasePlayer, startContractYear } from './contracts';
+import { bidRatio, FA, finishFreeAgency, IN_SEASON, inSeasonCheck, inSeasonPrice, isOver, nextDay, openFreeAgency, placeBid, signInSeason, teamPlans, type Bid, type FaContext } from './freeAgency';
 import { askingPrice, priorities } from './agents';
 
 /** Win shares by roster strength (a stand-in for a played season). */
@@ -71,6 +71,48 @@ describe('opening free agency', () => {
     openFreeAgency(l, 5, 2, ctxFor(l));
     expect(l.players[id].retired).toBe(2);
     expect(l.freeAgents).not.toContain(id);
+  });
+});
+
+describe('signing in the season (6c-3c)', () => {
+  it('his price starts at 70% of his value, drops each week, never below the minimum', () => {
+    const l = league(16);
+    const p = l.players.find((q) => marketValue(q, 1) > 5000)!;
+    const prices = [1, 5, 10, 18].map((w) => inSeasonPrice(p, 1, w));
+    expect(Math.abs(prices[0] - marketValue(p, 1) * IN_SEASON.startShare)).toBeLessThanOrEqual(100);
+    for (let i = 1; i < prices.length; i++) expect(prices[i]).toBeLessThan(prices[i - 1]);
+    const cheap = l.players.find((q) => marketValue(q, 1) < minSalary(1) * 1.2)!;
+    expect(inSeasonPrice(cheap, 1, 18)).toBe(minSalary(1));
+  });
+
+  it('a full roster, no cap room, the playoffs or an older player for the practice squad block a signing', () => {
+    const l = league(17);
+    const t = l.teams[0];
+    releasePlayer(l, 1, l.teams[1].roster[0], 1);
+    const p = l.players[l.freeAgents![0]];
+    const offer = { perYear: inSeasonPrice(p, 1, 5), years: 1, guarantee: 0, role: 'rotation' as const, incentive: 0 };
+    expect(inSeasonCheck(l, 0, p, 1, 5, offer.perYear, false).ok).toBe(false); // 31 already
+    releasePlayer(l, 0, t.roster[t.roster.length - 1], 1);
+    expect(inSeasonCheck(l, 0, p, 1, 5, offer.perYear, false).ok).toBe(true);
+    expect(inSeasonCheck(l, 0, p, 1, 19, offer.perYear, false).ok).toBe(false); // playoffs
+    expect(inSeasonCheck(l, 0, p, 1, 5, capFor(1) * 2, false).ok).toBe(false); // no room
+    signInSeason(l, 0, p, 1, offer, false);
+    expect(t.roster).toContain(p.id);
+    expect(l.freeAgents).not.toContain(p.id);
+    expect(p.contract!.years).toBe(1);
+    expect(p.contract!.signed).toBe(1);
+    // Practice squad: only 25 or younger, and only with a free spot.
+    const young = l.players.find((q) => q.age <= 25 && l.teams[2].roster.includes(q.id))!;
+    const old = l.players.find((q) => q.age > 25 && l.teams[2].roster.includes(q.id) && q.id !== young.id)!;
+    releasePlayer(l, 2, young.id, 1);
+    releasePlayer(l, 2, old.id, 1);
+    expect(inSeasonCheck(l, 0, old, 1, 5, 0, true).ok).toBe(false);
+    expect(inSeasonCheck(l, 0, young, 1, 5, 0, true).ok).toBe(false); // practice squad full
+    releasePlayer(l, 0, t.practice[0], 1);
+    expect(inSeasonCheck(l, 0, young, 1, 5, 0, true).ok).toBe(true);
+    signInSeason(l, 0, young, 1, offer, true);
+    expect(t.practice).toContain(young.id);
+    expect(capHit(young.contract!, 1)).toBe(minSalary(1, true));
   });
 });
 
