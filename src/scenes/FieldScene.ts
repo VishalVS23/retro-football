@@ -199,6 +199,7 @@ import { GRADE_SHORT } from '../finance/negotiation';
 import { stars as ratingStars } from '../players/display';
 import { ACTIVE_MAX, type Position } from '../players/positions';
 import { isManual, moveInDepth, resetDepth } from '../league/depth';
+import { ensurePicks } from '../finance/trades';
 import { canDemote, canPromote, demote, practiceYear, promote } from '../finance/practice';
 import type { FaRow, FaScreen } from '../ui/seasonScreen';
 import { capView, contractView } from '../finance/capView';
@@ -2495,7 +2496,9 @@ export class FieldScene extends Phaser.Scene {
         }
       }
       // 6a: every player has a contract (a new league, or a save from before contracts).
-      if (ensureContracts(league, save.seed, this.season.year)) void setLeague(league);
+      // 6d: every team owns its picks for the next drafts (older saves get them now).
+      const picks = ensurePicks(league, this.season.year);
+      if (ensureContracts(league, save.seed, this.season.year) || picks) void setLeague(league);
       // 5c: the league's story (the old league folded; its records live on), once per save.
       const told = loreNews(this.news, this.season.year);
       if (told !== this.news) {
@@ -3009,6 +3012,8 @@ export class FieldScene extends Phaser.Scene {
     const signed = fillRosters(l, this.saveSeed, year, me);
     // 6c-3a: practice squads: AI teams keep their young prospects, everyone fills empty spots.
     const practice = practiceYear(l, this.saveSeed, year, me);
+    // 6d: last draft's picks drop off, a new draft's are added.
+    ensurePicks(l, year);
     const hit = (id: number) => {
       const c = l.players[id].contract;
       return c ? `${money(capHit(c, year))}, ${c.years} YR${c.years === 1 ? '' : 'S'}` : '';
