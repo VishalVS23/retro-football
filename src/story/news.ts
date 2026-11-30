@@ -436,14 +436,15 @@ export function loreNews(store: NewsStore, year: number): NewsStore {
 export function contractNews(
   store: NewsStore,
   year: number,
-  o: { resigned: { id: number; text: string }[]; left: { id: number; text: string }[]; signed: { id: number; text: string }[]; cap: string },
+  o: { resigned: { id: number; text: string }[]; left: { id: number; text: string }[]; signed: { id: number; text: string }[]; cap: string; open?: number },
 ): NewsStore {
   if (!o.resigned.length && !o.left.length && !o.signed.length) return store;
   const list = (xs: { id: number; text: string }[]) => xs.map((x) => `{p:${x.id}} (${x.text})`).join(', ');
   const body = [`The cap for season ${year} is ${o.cap}.`];
   if (o.resigned.length) body.push(`NEW DEALS STARTING NOW: ${list(o.resigned)}.`);
   if (o.left.length) body.push(`LEFT: ${list(o.left)}.`);
-  if (o.signed.length) body.push(`SIGNED TO FILL THE ROSTER: ${list(o.signed)}.`);
+  if (o.signed.length) body.push(`SIGNED FOR YOU (to reach the 26-man minimum, and the practice squad): ${list(o.signed)}.`);
+  if (o.open) body.push(`You have ${o.open} open active roster spot${o.open === 1 ? '' : 's'} (31 max). Fill them yourself: during free agency, or by promoting a practice squad player.`);
   body.push('See every contract on your TEAM screen under CAP.');
   return add(store, [{ year, week: 0, kind: 'contracts', title: `CONTRACTS: SEASON ${year}`, body, mine: true }]);
 }

@@ -103,6 +103,25 @@ describe('league contracts', () => {
     expect(canRelease(l, 0, t.roster[0]).ok).toBe(false);
     expect(canRelease(l, 0, t.practice[0]).ok).toBe(true);
   });
+  it('leftovers sign one-season deals before any made-up player; the user is only filled to the minimum', () => {
+    const l = generateLeague(15);
+    ensureContracts(l, 15, 1);
+    // Five gaps on two teams; the pool holds the released men (and nobody else).
+    for (const team of [0, 1]) for (let i = 0; i < 5; i++) releasePlayer(l, team, l.teams[team].roster[0], 1);
+    const pool = [...l.freeAgents!];
+    const before = l.players.length;
+    const signed = fillRosters(l, 15, 1, 0);
+    expect(l.teams[1].roster.length).toBe(ACTIVE_MAX);
+    expect(l.teams[0].roster.length).toBe(ACTIVE_MAX - 5); // 26: already at the minimum
+    for (const s of signed.filter((x) => pool.includes(x.playerId))) {
+      const c = l.players[s.playerId].contract!;
+      expect(c.years).toBe(1);
+      expect(c.salary).toBeGreaterThanOrEqual(minSalary(1));
+    }
+    // Every gap on team 1 was a position its released men played: no street players needed.
+    expect(l.players.length).toBe(before);
+  });
+
   it('ten seasons: rosters stay full enough, nobody over the cap for long, no talent hoarding', () => {
     const seed = 9;
     const l = generateLeague(seed);

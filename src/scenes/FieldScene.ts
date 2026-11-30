@@ -3003,6 +3003,7 @@ export class FieldScene extends Phaser.Scene {
         ...practice[me].signed.map((id) => ({ id, text: `${l.players[id].position}, practice squad` })),
       ],
       cap: money(capFor(year)),
+      open: ACTIVE_MAX - l.teams[me].roster.length,
     });
   }
 

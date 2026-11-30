@@ -402,56 +402,68 @@ export function startContractYear(league: League, seed: number, year: number, op
 }
 
 /**
- * Teams with open roster spots sign free agents (a stand-in for 6c's free agency): in rounds, each
- * team short of a position (ROSTER_TARGET) takes the best free agent there it can pay at least
- * WALK_SHARE of his value, at his value or what fits. Teams with the most cap space pick first each
- * round. Then teams with room swap their worst man at a position for a clearly better free agent;
- * `skipTeam` (the user's team) never makes those swaps. Changes the league in place; returns the signings.
+ * 6c-3b: a leftover free agent's deal at the start of a season: one season, whatever the team can
+ * fit up to his value, never below the minimum. (Sitting out a season means retiring, so he takes it.)
+ */
+export function leftoverDeal(year: number, perYear: number): Contract {
+  return { signed: year, years: 1, salary: Math.max(minSalary(year), Math.round(perYear)), bonus: 0, guaranteed: 0 };
+}
+
+/**
+ * Teams with open roster spots sign the free agents left after free agency (6c-3b): in rounds, each
+ * team short of a position (ROSTER_TARGET) takes the best leftover there on a one-season deal at his
+ * value or what fits (down to the minimum). Teams with the most cap space pick first each round. A
+ * made-up street player only when nobody at the positions it needs is left. The user's team
+ * (`skipTeam`) is only filled up to ACTIVE_MIN and never makes the upgrade swaps; AI teams then swap
+ * their worst man at a position for a clearly better leftover. Changes the league in place; returns the signings.
  */
 export function fillRosters(league: League, seed: number, year: number, skipTeam: number | null = null): { teamId: number; playerId: number }[] {
   const rng = createRng((seed ^ CONTRACT_SALT ^ 0xf1 ^ Math.imul(year, 0xc2b2ae35)) >>> 0);
   const signed: { teamId: number; playerId: number }[] = [];
   const min = minSalary(year);
+  const want = (p: Player) => marketValue(p, year) * rng.range(1 - MARKET.noise, 1 + MARKET.noise);
+  const sign = (t: Team, p: Player, perYear: number) => {
+    p.contract = leftoverDeal(year, perYear);
+    delete p.faSince;
+    t.roster = [...t.roster, p.id];
+    league.freeAgents = (league.freeAgents ?? []).filter((id) => id !== p.id);
+    signed.push({ teamId: t.id, playerId: p.id });
+  };
   for (let round = 0; round < ACTIVE_MAX; round++) {
     let any = false;
-    const order = league.teams.filter((t) => t.roster.length < ACTIVE_MAX).sort((a, b) => capSheet(league, b.id, year).space - capSheet(league, a.id, year).space);
+    const order = league.teams
+      .filter((t) => t.roster.length < (t.id === skipTeam ? ACTIVE_MIN : ACTIVE_MAX))
+      .sort((a, b) => capSheet(league, b.id, year).space - capSheet(league, a.id, year).space);
     for (const t of order) {
       const have = (pos: Position) => t.roster.filter((id) => league.players[id].position === pos).length;
       const need = (Object.keys(ROSTER_TARGET) as Position[]).filter((pos) => have(pos) < ROSTER_TARGET[pos]);
       if (!need.length) continue;
       const space = capSheet(league, t.id, year).space;
-      const openAfter = need.reduce((a, pos) => a + ROSTER_TARGET[pos] - have(pos), 0) - 1;
+      const open = need.reduce((a, pos) => a + ROSTER_TARGET[pos] - have(pos), 0);
+      const mustSign = t.roster.length < ACTIVE_MIN;
+      if (space < min && !mustSign) continue;
       const pool = (league.freeAgents ?? [])
         .map((id) => league.players[id])
         .filter((p) => need.includes(p.position))
         .sort((a, b) => currentAbility(b) - currentAbility(a));
-      for (const p of pool) {
-        const want = marketValue(p, year) * rng.range(1 - MARKET.noise, 1 + MARKET.noise);
-        const perYear = Math.max(min, Math.min(want, space - min * openAfter));
-        if (perYear < want * WALK_SHARE || perYear > space) continue;
-        p.contract = makeContract(rng, p, year, perYear);
-        delete p.faSince;
-        t.roster = [...t.roster, p.id];
-        league.freeAgents = league.freeAgents!.filter((id) => id !== p.id);
-        signed.push({ teamId: t.id, playerId: p.id });
+      const p = pool[0];
+      if (p) {
+        sign(t, p, Math.min(want(p), space - min * Math.max(0, open - 1)));
         any = true;
-        break;
+        continue;
       }
-      // Nobody fits: a young street free agent at the minimum (Stage 7's draft takes this over).
-      if (!any || signed[signed.length - 1].teamId !== t.id) {
-        if (space < min && t.roster.length >= ACTIVE_MIN) continue;
-        const pos = need[rng.int(0, need.length - 1)];
-        const p = generatePlayer(rng, { id: league.players.length, position: pos, quality: rng.range(...STREET_QUALITY), age: rng.int(22, 26) });
-        p.contract = { signed: year, years: rng.int(1, 2), salary: min, bonus: 0, guaranteed: 0 };
-        league.players.push(p);
-        t.roster = [...t.roster, p.id];
-        signed.push({ teamId: t.id, playerId: p.id });
-        any = true;
-      }
+      // Nobody at those positions is left: a young street free agent at the minimum (Stage 7's draft takes this over).
+      const pos = need[rng.int(0, need.length - 1)];
+      const s = generatePlayer(rng, { id: league.players.length, position: pos, quality: rng.range(...STREET_QUALITY), age: rng.int(22, 26) });
+      s.contract = leftoverDeal(year, min);
+      league.players.push(s);
+      t.roster = [...t.roster, s.id];
+      signed.push({ teamId: t.id, playerId: s.id });
+      any = true;
     }
     if (!any) break;
   }
-  // Upgrades: a team with room signs a clearly better free agent and releases its worst man there.
+  // Upgrades: a team with room signs a clearly better leftover (one season) and releases its worst man there.
   for (const t of [...league.teams].filter((x) => x.id !== skipTeam).sort((a, b) => capSheet(league, b.id, year).space - capSheet(league, a.id, year).space)) {
     for (let n = 0; n < UPGRADES; n++) {
       const space = capSheet(league, t.id, year).space;
@@ -460,15 +472,9 @@ export function fillRosters(league: League, seed: number, year: number, skipTeam
         const worst = t.roster.map((id) => league.players[id]).filter((q) => q.position === p.position).sort((a, b) => currentAbility(a) - currentAbility(b))[0];
         if (!worst?.contract || currentAbility(p) < currentAbility(worst) + UPGRADE_GAIN) continue;
         const room = space + capHit(worst.contract, year) - deadIfCut(worst.contract, year);
-        const want = marketValue(p, year) * rng.range(1 - MARKET.noise, 1 + MARKET.noise);
-        const perYear = Math.min(want, room);
-        if (perYear < want * WALK_SHARE || perYear < min) continue;
+        if (room < min) continue;
         releasePlayer(league, t.id, worst.id, year);
-        p.contract = makeContract(rng, p, year, perYear);
-        delete p.faSince;
-        t.roster = [...t.roster, p.id];
-        league.freeAgents = league.freeAgents!.filter((id) => id !== p.id);
-        signed.push({ teamId: t.id, playerId: p.id });
+        sign(t, p, Math.min(want(p), room));
         done = true;
         break;
       }
