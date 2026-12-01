@@ -241,3 +241,11 @@
 .pc-line span {
   color: var(--pc-dim);
 }
+
+/* 7c: interview */
+.pc-warn {
+  color: #ff7a7a;
+}
+.pc-ok {
+  color: #9be37a;
+}

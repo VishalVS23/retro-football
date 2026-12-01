@@ -200,9 +200,30 @@ import { ATTR_SHORT, CARD_ATTRS, keyAttributes, stars as ratingStars } from '../
 import { classOutlook, classProspects, ensureDraftClass } from '../league/draftClass';
 import { SCOUT, attrRange, boardOrder, knowledgeWords, projectedRound, ratingEstimate, roundText, starEstimate } from '../league/prospects';
 import { COLLEGE_CONFERENCES, collegeText } from '../league/colleges';
-import { SCOUTING, draftScout, knowledgeOf, scoutReport, scoutWeek, scoutingMessage, setPosition, setRegion, starWords, toggleFocus, weeklyPoints } from '../league/draftScouting';
+import {
+  SCOUTING,
+  draftScout,
+  interview,
+  interviewRead,
+  interviewsLeft,
+  interviewsOpen,
+  knowFor,
+  knowledgeOf,
+  scoutReport,
+  scoutWeek,
+  scoutingMessage,
+  setPosition,
+  setRegion,
+  starWords,
+  toggleFocus,
+  wasInterviewed,
+  weeklyPoints,
+} from '../league/draftScouting';
+import { DRILLS, DRILL_NAMES, drillText, holdCombine, type CombineSummary } from '../league/combine';
+import { mockDraft } from '../league/mockDraft';
+import { PERSONALITY_TEXT } from '../players/personality';
 import { scoutNews } from '../story/news';
-import { closeProspectCard, openProspectCard } from '../ui/prospectCard';
+import { closeProspectCard, openProspectCard, type ProspectCardData } from '../ui/prospectCard';
 import type { ProspectRow, ProspectsScreen } from '../ui/seasonScreen';
 import { ATTRIBUTE_NAMES, PHYSICAL, type AttributeKey } from '../players/attributes';
 import { ACTIVE_MAX, POSITIONS, POSITION_NAMES, type Position } from '../players/positions';
@@ -2517,6 +2538,12 @@ export class FieldScene extends Phaser.Scene {
       }
       // 7a: the college class for the next draft (a new league, an older save).
       const draftClass = ensureDraftClass(league, save.seed, this.season.year);
+      // 7c: a save from before the combine, already past the championship: hold it now.
+      if (seasonDone(this.season) && league.draftClass && !league.draftClass.combine) {
+        this.runCombine(this.season.year, this.season.week - 1);
+        void setLeague(league);
+        void setNews(this.news);
+      }
       if (ensureContracts(league, save.seed, this.season.year) || picks || draftClass) void setLeague(league);
       // 5c: the league's story (the old league folded; its records live on), once per save.
       const told = loreNews(this.news, this.season.year);
@@ -3767,6 +3794,52 @@ export class FieldScene extends Phaser.Scene {
     return this.league ? knowledgeOf(this.league, p) : SCOUT.basicKnowledge;
   }
 
+  /** 7c: the combine (right after the championship): results, the media board's movers, then the last mock draft. */
+  private runCombine(year: number, week: number) {
+    const l = this.league;
+    const s = this.season;
+    if (!l || !s) return;
+    const sum = holdCombine(l, this.saveSeed);
+    const cls = l.draftClass;
+    if (!sum || !cls?.combine) return;
+    const r = cls.combine;
+    const who = (id: number) => `{p:${id}} (${l.players[id].position})`;
+    const bests = DRILLS.map((d) => `${DRILL_NAMES[d]}: ${sum.best[d].map((id) => `${who(id)} ${drillText(d, r[id]).toLowerCase()}`).join(', ')}.`);
+    const moves = (m: CombineSummary['risers']) => m.map((x) => `${who(x.id)} #${x.from} to #${x.to}`).join(', ');
+    const fastest = sum.best.forty[0];
+    this.news = scoutNews(this.news, year, week, `THE COMBINE: {p:${fastest}} RUNS A ${r[fastest].forty.toFixed(2)}`, [
+      `The combine is over. The top ${sum.invited} prospects on the media board were invited; everyone else had a pro day. Every team sees these numbers: speed, acceleration, strength, jumping and agility are now almost exact for everyone who ran (about half as sure after a pro day).`,
+      ...bests,
+      ...(sum.skipped.length ? [`Sat out the drills (pro day numbers instead): ${sum.skipped.slice(0, 6).map(who).join(', ')}${sum.skipped.length > 6 ? ` and ${sum.skipped.length - 6} more` : ''}.`] : []),
+      ...(sum.risers.length ? [`Rising on the media board: ${moves(sum.risers)}.`] : []),
+      ...(sum.fallers.length ? [`Falling: ${moves(sum.fallers)}.`] : []),
+      `Interviews are open: you have ${SCOUTING.interviews} for this class. Open a prospect's card and tap INTERVIEW to learn his personality and any character concerns.`,
+    ]);
+    this.mockNews(year, week, 3);
+  }
+
+  /** 7c: a mock draft in the inbox (n = 1 after week 9, 2 after week 18, 3 after the combine). */
+  private mockNews(year: number, week: number, n: number) {
+    const l = this.league;
+    const s = this.season;
+    if (!l || !s || !l.draftClass) return;
+    const mock = mockDraft(l, s);
+    if (!mock.length) return;
+    const me = l.userTeamId;
+    const col = (id: number) => collegeText(l.players[id].college).school;
+    const lines = mock.map((m) => {
+      const p = l.players[m.player];
+      return `${m.pick}. {a:${m.team}}${m.team !== m.from ? ` (from {a:${m.from}})` : ''}: {p:${m.player}}, ${p.position}, ${col(m.player)}. ${m.need ? `Fills a need at ${p.position}.` : 'Best player available.'}`;
+    });
+    const mine = mock.filter((m) => m.team === me);
+    const first = mock[0];
+    this.news = scoutNews(this.news, year, week, `MOCK DRAFT ${n}.0: {a:${first.team}} TAKE {p:${first.player}} FIRST`, [
+      `The media's guess at round 1 of the season ${l.draftClass.year} draft${n < 3 ? `, if the draft were held today (order from the standings, worst record first)` : ''}. Their board: college tape${l.draftClass.combine ? ' and the combine' : ''}, bent toward each team's needs. Your own scouts may know better.`,
+      mine.length ? `Your pick${mine.length > 1 ? 's' : ''}: ${mine.map((m) => `#${m.pick}`).join(', ')}.` : 'You have no pick in round 1 right now.',
+      ...lines,
+    ]);
+  }
+
   /** 7b: after each week of the season (playoffs too): the scouts' points, and an inbox note when reports open. */
   private scoutTheWeek(year: number, week: number) {
     const l = this.league;
@@ -3778,7 +3851,7 @@ export class FieldScene extends Phaser.Scene {
   /** 7a: the draft class as the user's scouts see it: their board, best first. */
   private prospectBoard(): Player[] {
     const l = this.league;
-    return l ? boardOrder(classProspects(l), (p) => this.knowledgeOf(p)) : [];
+    return l ? boardOrder(classProspects(l), (p) => knowFor(l, p)) : [];
   }
 
   /** 7a: the PROSPECTS view on the season screen. */
@@ -3796,7 +3869,7 @@ export class FieldScene extends Phaser.Scene {
       outlook: `${outlook}. DRAFTED AFTER SEASON ${cls.year - 1}.`,
       rows: () =>
         (rows ??= this.prospectBoard().map((p, i) => {
-          const k = this.knowledgeOf(p);
+          const k = knowFor(this.league!, p);
           const r = projectedRound(i);
           return {
             id: p.id,
@@ -3811,7 +3884,7 @@ export class FieldScene extends Phaser.Scene {
               return `${ATTR_SHORT[a]} ${lo === hi ? lo : `${lo}-${hi}`}`;
             }),
             round: r ? `R${r}` : 'UDFA',
-            known: Math.round(k),
+            known: Math.round(this.knowledgeOf(p)),
             focus: !!scout?.focus.includes(p.id),
             grade: scoutReport(this.league!, p)?.grade ?? null,
           };
@@ -3844,7 +3917,8 @@ export class FieldScene extends Phaser.Scene {
       s.region !== null ? `REGION: ${COLLEGE_CONFERENCES[s.region].region.toUpperCase()}` : '',
       s.position ? `POSITION: ${s.position}` : '',
     ].filter(Boolean);
-    return parts.length ? `${SCOUTING.pointsPerWeek} POINTS A WEEK · ${parts.join(' · ')}` : 'NOTHING ASSIGNED: THEY ARE IDLE';
+    const talks = interviewsOpen(this.league!) ? ` · INTERVIEWS LEFT: ${interviewsLeft(this.league!)}` : '';
+    return (parts.length ? `${SCOUTING.pointsPerWeek} POINTS A WEEK · ${parts.join(' · ')}` : 'NOTHING ASSIGNED: THEY ARE IDLE') + talks;
   }
 
   /** 7b: an assignment changed: save, and redraw the prospects view. */
@@ -3860,7 +3934,8 @@ export class FieldScene extends Phaser.Scene {
     const p = l?.players[id];
     if (!l || !p || p.prospect === undefined) return;
     const rank = this.prospectBoard().findIndex((x) => x.id === id);
-    const k = this.knowledgeOf(p);
+    const k = knowFor(l, p);
+    const base = this.knowledgeOf(p);
     const col = collegeText(p.college);
     const attr = (key: AttributeKey) => {
       const [lo, hi] = attrRange(p, key, k);
@@ -3884,8 +3959,10 @@ export class FieldScene extends Phaser.Scene {
       round: roundText(projectedRound(rank)),
       stars: starEstimate(p, k),
       rating: { lo: est.lo, hi: est.hi },
-      knowledge: k,
-      knowledgeWords: knowledgeWords(k),
+      knowledge: base,
+      knowledgeWords: knowledgeWords(base),
+      combine: this.combineRow(p),
+      interview: this.interviewInfo(p),
       key: keys.map(attr),
       other: [{ title: 'PHYSICAL', rows: PHYSICAL.filter((x) => !keys.includes(x)).map(attr) }],
       focus: {
@@ -3907,6 +3984,34 @@ export class FieldScene extends Phaser.Scene {
       },
       onClose: () => {},
     });
+  }
+
+  /** 7c: his combine / pro day numbers for the card (null = not held yet). */
+  private combineRow(p: Player): ProspectCardData['combine'] {
+    const r = this.league?.draftClass?.year === p.prospect ? this.league?.draftClass?.combine?.[p.id] : undefined;
+    if (!r) return null;
+    return {
+      where: r.skipped ? 'SAT OUT THE COMBINE DRILLS: PRO DAY NUMBERS' : r.at === 'combine' ? 'AT THE COMBINE' : 'AT HIS PRO DAY (NOT INVITED TO THE COMBINE)',
+      drills: DRILLS.map((d) => ({ label: DRILL_NAMES[d], value: drillText(d, r) })),
+    };
+  }
+
+  /** 7c: the interview part of the card. */
+  private interviewInfo(p: Player): ProspectCardData['interview'] {
+    const l = this.league!;
+    if (wasInterviewed(l, p.id)) {
+      const read = interviewRead(p);
+      return { state: 'done', personality: read.personality.toUpperCase(), text: PERSONALITY_TEXT[read.personality], concerns: read.concerns };
+    }
+    if (!interviewsOpen(l)) return { state: 'closed' };
+    return {
+      state: 'open',
+      left: interviewsLeft(l),
+      onInterview: () => {
+        interview(l, p.id);
+        this.afterScoutChange(p.id);
+      },
+    };
   }
 
   /** 7b: "B. KNOX (BAL, 13.1)": a league player like this prospect. */
@@ -4268,6 +4373,9 @@ export class FieldScene extends Phaser.Scene {
         this.news = weekNews(this.news, { season: next, teams: this.newsTeams(), boxes: this.leagueStats.boxes, player: (id) => l.players[id], userTeamId: l.userTeamId }, week, FieldScene.CONF_SHORT);
       // 7b: the scouts' week (regular season and playoffs).
       this.scoutTheWeek(s.year, week);
+      // 7c: mock drafts after weeks 9 and 18; the combine (and the last mock) once the championship is played.
+      if (week === 9 || week === 18) this.mockNews(s.year, week, week === 9 ? 1 : 2);
+      if (seasonDone(next) && !seasonDone(s)) this.runCombine(s.year, week);
       // 6b-2: offers sent during the week get their answers.
       this.answerPendingOffers(week);
       // 6b-3: the season just ended: players with a big season and a cheap deal ask for a new one.

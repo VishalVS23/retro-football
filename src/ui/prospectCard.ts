@@ -34,6 +34,13 @@ export interface ProspectCardData {
   other: { title: string; rows: ProspectAttr[] }[];
   /** 7b: the focus list (on it, why he can't be added) and the button. */
   focus: { on: boolean; problem: string | null; onToggle: () => void };
+  /** 7c: combine / pro day numbers (null = not held yet). */
+  combine: { where: string; drills: { label: string; value: string }[] } | null;
+  /** 7c: the interview: done (what it showed), open (a button), or closed until the combine. */
+  interview:
+    | { state: 'done'; personality: string; text: string; concerns: string[] }
+    | { state: 'open'; left: number; onInterview: () => void }
+    | { state: 'closed' };
   /** 7b: points a week he gets from your assignments. */
   weekly: number;
   /** 7b: the scout report (null = not scouted enough yet). */
@@ -81,6 +88,30 @@ function reportHtml(d: ProspectCardData): string {
     <div class="pc-note">${r.potential ? `YOUR SCOUTS' GUESS: ${esc(r.potential)}. A GUESS CAN BE WRONG; PLAYERS START TO DEVELOP IN A LATER UPDATE.` : "UNKNOWN: YOUR SCOUTS GUESS AT IT ONCE HE'S 70% SCOUTED."}</div>`;
 }
 
+/** 7c: personality from an interview, the INTERVIEW button, or when interviews open. */
+function interviewHtml(d: ProspectCardData): string {
+  const i = d.interview;
+  const head = '<div class="pc-h">PERSONALITY</div>';
+  if (i.state === 'closed') return `${head}<div class="pc-note">UNKNOWN. YOU CAN INTERVIEW ${10} PROSPECTS AT THE COMBINE, RIGHT AFTER THE SEASON.</div>`;
+  if (i.state === 'open')
+    return `${head}<div class="pc-note">UNKNOWN UNTIL YOU INTERVIEW HIM. INTERVIEWS LEFT THIS CLASS: ${i.left}.</div>
+      <div class="pc-btns"><button type="button" class="pc-focus" data-act="interview"${i.left ? '' : ' disabled'}>INTERVIEW HIM</button></div>`;
+  return `${head}
+    <div class="pc-report"><div>
+      <div class="pc-line"><span>INTERVIEW:</span> ${esc(i.personality)}</div>
+      <div class="pc-line">${esc(i.text.toUpperCase())}</div>
+      <div class="pc-line ${i.concerns.length ? 'pc-warn' : 'pc-ok'}">${i.concerns.length ? `CHARACTER CONCERNS: ${i.concerns.map(esc).join(', ')}` : 'NO CHARACTER CONCERNS'}</div>
+    </div></div>`;
+}
+
+/** 7c: the combine / pro day numbers. */
+function combineHtml(d: ProspectCardData): string {
+  const c = d.combine;
+  if (!c) return '<div class="pc-h">COMBINE</div><div class="pc-note">THE COMBINE IS RIGHT AFTER THE SEASON: ITS DRILLS PIN DOWN SPEED, ACCELERATION, STRENGTH, JUMPING AND AGILITY.</div>';
+  return `<div class="pc-h">COMBINE · ${esc(c.where)}</div>
+    <div class="pc-facts">${c.drills.map((x) => `<div><span>${esc(x.label)}</span><b>${esc(x.value)}</b></div>`).join('')}</div>`;
+}
+
 export function openProspectCard(d: ProspectCardData) {
   closeProspectCard();
   const el = document.createElement('div');
@@ -111,11 +142,11 @@ export function openProspectCard(d: ProspectCardData) {
         <div class="pc-note">${d.weekly > 0 ? `YOUR SCOUTS GIVE HIM ${d.weekly.toFixed(1)} POINTS A WEEK.` : 'NONE OF YOUR SCOUTING ASSIGNMENTS COVER HIM.'}${d.focus.problem ? ` ${esc(d.focus.problem)}.` : ''}</div>
         <div class="pc-btns"><button type="button" class="pc-focus${d.focus.on ? ' on' : ''}" data-act="focus"${!d.focus.on && d.focus.problem ? ' disabled' : ''}>${d.focus.on ? 'REMOVE FROM FOCUS LIST' : 'ADD TO FOCUS LIST'}</button></div>
         ${reportHtml(d)}
+        ${interviewHtml(d)}
+        ${combineHtml(d)}
         <div class="pc-h">KEY FOR A ${esc(d.pos)}</div>
         ${d.key.map((a) => row(a, true)).join('')}
         ${d.other.map((g) => `<div class="pc-h">${esc(g.title)}</div>${g.rows.map((a) => row(a, false)).join('')}`).join('')}
-        <div class="pc-h">PERSONALITY</div>
-        <div class="pc-note">UNKNOWN. INTERVIEWS BEFORE THE DRAFT GIVE HINTS.</div>
       </div>
     </div>`;
   const done = () => {
@@ -127,6 +158,8 @@ export function openProspectCard(d: ProspectCardData) {
     if (t.closest('[data-act="close"]')) done();
     const f = t.closest<HTMLButtonElement>('[data-act="focus"]');
     if (f && !f.disabled) d.focus.onToggle();
+    const iv = t.closest<HTMLButtonElement>('[data-act="interview"]');
+    if (iv && !iv.disabled && d.interview.state === 'open') d.interview.onInterview();
   });
   el.addEventListener('pointerdown', (e) => e.stopPropagation());
   const onKey = (e: KeyboardEvent) => {

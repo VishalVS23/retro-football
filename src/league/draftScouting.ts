@@ -16,7 +16,9 @@ import { currentAbility, ratingWords, type Player } from '../players/player';
 import { stars } from '../players/display';
 import { COLLEGES, COLLEGE_CONFERENCES } from './colleges';
 import { classProspects } from './draftClass';
-import { SCOUT, attrRange, errorOf, ratingEstimate } from './prospects';
+import { SCOUT, attrRange, errorOf, ratingEstimate, type Know } from './prospects';
+import { combineKnow } from './combine';
+import { personality, type Personality } from '../players/personality';
 import type { League } from './league';
 
 export const SCOUTING = {
@@ -28,6 +30,10 @@ export const SCOUTING = {
   focusMax: 8,
   reportAt: 40,
   potentialAt: 70,
+  /** 7c: interviews per draft class (from the combine on). */
+  interviews: 10,
+  /** 7c: a hidden attribute this low (1-20) is a character concern. */
+  concernAt: 6,
 };
 
 export interface DraftScout {
@@ -39,6 +45,8 @@ export interface DraftScout {
   /** College conference index, or null. */
   region: number | null;
   position: Position | null;
+  /** 7c: prospects interviewed (this class). */
+  interviews?: number[];
 }
 
 /** The user's scouting for the current class (made, or started again for a new class; assignments carry over). */
@@ -57,6 +65,47 @@ export function knowledgeOf(league: League, p: Player): number {
   const s = league.draftScout;
   const k = s && s.year === p.prospect ? s.knowledge[p.id] : undefined;
   return Math.max(SCOUT.basicKnowledge, k ?? SCOUT.basicKnowledge);
+}
+
+/** 7c: everything the user knows about him: scouting, plus his combine / pro day numbers. */
+export function knowFor(league: League, p: Player): Know {
+  const r = league.draftClass?.year === p.prospect ? league.draftClass?.combine?.[p.id] : undefined;
+  const base = knowledgeOf(league, p);
+  return r ? { base, attrs: combineKnow(r) } : base;
+}
+
+/** 7c: interviews are open once the combine has been held (until the draft). */
+export const interviewsOpen = (league: League) => !!league.draftClass?.combine;
+
+export function interviewsLeft(league: League): number {
+  const s = draftScout(league);
+  return s ? Math.max(0, SCOUTING.interviews - (s.interviews?.length ?? 0)) : 0;
+}
+
+export const wasInterviewed = (league: League, id: number) => !!draftScout(league)?.interviews?.includes(id);
+
+/** Interviews a prospect. Returns why not, or null when done. */
+export function interview(league: League, id: number): string | null {
+  const s = draftScout(league);
+  const p = league.players[id];
+  if (!s || !p || p.prospect !== s.year) return "HE ISN'T IN THIS DRAFT CLASS";
+  if (!interviewsOpen(league)) return 'INTERVIEWS START AT THE COMBINE, AFTER THE SEASON';
+  if (s.interviews?.includes(id)) return 'ALREADY INTERVIEWED';
+  if (interviewsLeft(league) <= 0) return `NO INTERVIEWS LEFT (${SCOUTING.interviews} A CLASS)`;
+  s.interviews = [...(s.interviews ?? []), id];
+  return null;
+}
+
+/** 7c: what an interview shows: his personality and any character concerns. Honest for now. */
+export function interviewRead(p: Player): { personality: Personality; concerns: string[] } {
+  const h = p.hidden;
+  const c = SCOUTING.concernAt;
+  const concerns = [
+    h.professionalism <= c ? 'LOW PROFESSIONALISM' : '',
+    h.temperament <= c ? 'SHORT TEMPER' : '',
+    p.attributes.workRate <= c ? 'POOR WORK ETHIC' : '',
+  ].filter(Boolean);
+  return { personality: personality(h, p.attributes), concerns };
 }
 
 const conferenceOf = (p: Player) => (p.college === undefined ? -1 : (COLLEGES[p.college]?.conference ?? -1));
@@ -163,13 +212,14 @@ export function gradeOf(rating: number): Grade {
 export function scoutReport(league: League, p: Player): ScoutReport | null {
   const k = knowledgeOf(league, p);
   if (k < SCOUTING.reportAt) return null;
-  const est = ratingEstimate(p, k).mid;
+  const know = knowFor(league, p);
+  const est = ratingEstimate(p, know).mid;
   const weights = POSITION_WEIGHTS[p.position];
   // The ratings that matter at his position (kickers have few: then all of them), never the same one twice.
   let keys = (Object.keys(weights) as AttributeKey[]).filter((key) => (weights[key] ?? 0) >= 2);
   if (keys.length < 4) keys = Object.keys(weights) as AttributeKey[];
   const mid = (key: AttributeKey) => {
-    const [lo, hi] = attrRange(p, key, k);
+    const [lo, hi] = attrRange(p, key, know);
     return (lo + hi) / 2;
   };
   const sorted = [...keys].sort((a, b) => mid(b) - mid(a) || (weights[b] ?? 0) - (weights[a] ?? 0));
@@ -259,5 +309,7 @@ export function sanitizeDraftScout(raw: unknown, playerCount: number): DraftScou
   for (const [id, v] of Object.entries(s.knowledge)) if (okId(Number(id)) && typeof v === 'number' && v >= 0 && v <= 100) knowledge[Number(id)] = v;
   const region = Number.isInteger(s.region) && (s.region as number) >= 0 && (s.region as number) < COLLEGE_CONFERENCES.length ? (s.region as number) : null;
   const position = POSITIONS.includes(s.position as Position) ? (s.position as Position) : null;
-  return { year: s.year!, knowledge, focus: s.focus.filter(okId).slice(0, SCOUTING.focusMax), region, position };
+  const out: DraftScout = { year: s.year!, knowledge, focus: s.focus.filter(okId).slice(0, SCOUTING.focusMax), region, position };
+  if (Array.isArray(s.interviews)) out.interviews = s.interviews.filter(okId).slice(0, SCOUTING.interviews);
+  return out;
 }

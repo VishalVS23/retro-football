@@ -15,6 +15,7 @@ import { randomName } from '../players/names';
 import { POSITIONS, ROSTER_TARGET, type Position } from '../players/positions';
 import { COLLEGES } from './colleges';
 import type { League } from './league';
+import { sanitizeCombine, type CombineResult } from './combine';
 
 /** Draft class tuning (not on-field feel, so it lives here rather than in feel.ts). */
 export const DRAFT = {
@@ -48,6 +49,8 @@ export interface DraftClass {
   strength: number;
   /** Deeper (+) or thinner (-) than usual at each position. */
   positions: Record<Position, number>;
+  /** 7c: combine / pro day numbers by prospect id, once the combine is held (combine.ts). */
+  combine?: Record<number, CombineResult>;
 }
 
 const tri = (rng: Rng) => rng.next() + rng.next() - 1;
@@ -133,5 +136,10 @@ export function sanitizeDraftClass(raw: unknown, playerCount: number): DraftClas
   if (!Number.isInteger(c.year) || !Array.isArray(c.ids) || typeof c.strength !== 'number' || !c.positions || typeof c.positions !== 'object') return null;
   if (!c.ids.every((id) => Number.isInteger(id) && id >= 0 && id < playerCount)) return null;
   for (const p of POSITIONS) if (typeof c.positions[p] !== 'number') return null;
+  if (c.combine !== undefined) {
+    const r = sanitizeCombine(c.combine);
+    if (r) c.combine = r;
+    else delete c.combine;
+  }
   return c as DraftClass;
 }

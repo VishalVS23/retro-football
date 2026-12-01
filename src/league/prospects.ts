@@ -38,10 +38,19 @@ export function errorOf(id: number, key: number): number {
 
 const clamp = (v: number) => Math.min(ATTR_MAX, Math.max(ATTR_MIN, v));
 
+/**
+ * What's known about a prospect: one number for everything, or (7c) a base plus some attributes
+ * known better (the combine's drills measure speed, strength...).
+ */
+export type Know = number | { base: number; attrs: Partial<Record<AttributeKey, number>> };
+
+/** Knowledge of one attribute. */
+export const knowAt = (k: Know, key: AttributeKey) => (typeof k === 'number' ? k : Math.max(k.base, k.attrs[key] ?? 0));
+
 /** What scouting shows for one attribute: [low, high], whole numbers, always containing the truth. */
-export function attrRange(p: Player, key: AttributeKey, knowledge: number): [number, number] {
+export function attrRange(p: Player, key: AttributeKey, know: Know): [number, number] {
   const v = p.attributes[key];
-  const half = SCOUT.maxHalfWidth * (1 - Math.min(100, Math.max(0, knowledge)) / 100);
+  const half = SCOUT.maxHalfWidth * (1 - Math.min(100, Math.max(0, knowAt(know, key))) / 100);
   if (half < 0.5) return [v, v];
   const mid = v + errorOf(p.id, ATTRIBUTE_KEYS.indexOf(key)) * SCOUT.errorShare * half;
   const lo = Math.min(v, Math.round(clamp(mid - half)));
@@ -50,7 +59,7 @@ export function attrRange(p: Player, key: AttributeKey, knowledge: number): [num
 }
 
 /** The rating range at his position (from the attribute ranges) and the middle the board uses. */
-export function ratingEstimate(p: Player, knowledge: number): { lo: number; hi: number; mid: number } {
+export function ratingEstimate(p: Player, knowledge: Know): { lo: number; hi: number; mid: number } {
   let lo = 0;
   let hi = 0;
   let total = 0;
@@ -65,13 +74,13 @@ export function ratingEstimate(p: Player, knowledge: number): { lo: number; hi: 
 }
 
 /** Stars for the board's estimate, and the star range scouting can't yet rule out. */
-export function starEstimate(p: Player, knowledge: number): { stars: number; lo: number; hi: number } {
+export function starEstimate(p: Player, knowledge: Know): { stars: number; lo: number; hi: number } {
   const e = ratingEstimate(p, knowledge);
   return { stars: stars(e.mid), lo: stars(e.lo), hi: stars(e.hi) };
 }
 
 /** Prospects best first by what's known about them, kickers / punters lower (ties: lower id first). */
-export function boardOrder(prospects: readonly Player[], knowledgeOf: (p: Player) => number): Player[] {
+export function boardOrder(prospects: readonly Player[], knowledgeOf: (p: Player) => Know): Player[] {
   const est = new Map(prospects.map((p) => [p.id, ratingEstimate(p, knowledgeOf(p)).mid - (SCOUT.boardPenalty[p.position] ?? 0)]));
   return [...prospects].sort((a, b) => est.get(b.id)! - est.get(a.id)! || a.id - b.id);
 }
