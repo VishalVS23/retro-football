@@ -35,6 +35,8 @@ export interface NewsItem {
   gameId?: number;
   /** 6d-3a: a trade offer to the user (ACCEPT / OPEN IN TRADE SCREEN / DECLINE). */
   offerId?: number;
+  /** 7b: a button to a screen (PROSPECTS). */
+  link?: 'prospects';
 }
 
 export interface NewsStore {
@@ -459,6 +461,11 @@ export function contractReply(store: NewsStore, year: number, week: number, titl
 /** 6d-3a: a trade offer to the user (the inbox shows its buttons while it's pending). */
 export function offerNews(store: NewsStore, year: number, week: number, offerId: number, title: string, body: string[]): NewsStore {
   return add(store, [{ year, week, kind: 'trade', title, body, mine: true, offerId }]);
+}
+
+/** 7b: your scouts' reports (with a PROSPECTS button). */
+export function scoutNews(store: NewsStore, year: number, week: number, title: string, body: string[]): NewsStore {
+  return add(store, [{ year, week, kind: 'trade', title, body, mine: true, link: 'prospects' }]);
 }
 
 /** 6d-3b: league trade news (trades between other teams, rumours, deadline day). */

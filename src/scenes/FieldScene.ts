@@ -200,7 +200,8 @@ import { ATTR_SHORT, CARD_ATTRS, keyAttributes, stars as ratingStars } from '../
 import { classOutlook, classProspects, ensureDraftClass } from '../league/draftClass';
 import { SCOUT, attrRange, boardOrder, knowledgeWords, projectedRound, ratingEstimate, roundText, starEstimate } from '../league/prospects';
 import { COLLEGE_CONFERENCES, collegeText } from '../league/colleges';
-import { SCOUTING, draftScout, knowledgeOf, scoutReport, scoutWeek, setPosition, setRegion, starWords, toggleFocus, weeklyPoints } from '../league/draftScouting';
+import { SCOUTING, draftScout, knowledgeOf, scoutReport, scoutWeek, scoutingMessage, setPosition, setRegion, starWords, toggleFocus, weeklyPoints } from '../league/draftScouting';
+import { scoutNews } from '../story/news';
 import { closeProspectCard, openProspectCard } from '../ui/prospectCard';
 import type { ProspectRow, ProspectsScreen } from '../ui/seasonScreen';
 import { ATTRIBUTE_NAMES, PHYSICAL, type AttributeKey } from '../players/attributes';
@@ -3770,22 +3771,8 @@ export class FieldScene extends Phaser.Scene {
   private scoutTheWeek(year: number, week: number) {
     const l = this.league;
     if (!l) return;
-    const done = scoutWeek(l);
-    if (!done.reports.length && !done.potentials.length) return;
-    const line = (id: number) => {
-      const p = l.players[id];
-      const r = scoutReport(l, p);
-      return `{p:${id}} (${p.position}, ${collegeText(p.college).school})${r ? `: grade ${r.grade}, looks like ${r.role.toLowerCase()} right now` : ''}${r?.potential ? `, potential ${starWords(r.potential)}` : ''}.`;
-    };
-    const n = done.reports.length;
-    const potOnly = done.potentials.filter((id) => !done.reports.includes(id));
-    const body = [
-      ...(n ? [`New scout report${n === 1 ? '' : 's'}:`, ...done.reports.map(line)] : []),
-      ...(potOnly.length ? ['Potential guesses ready (70% scouted):', ...potOnly.map(line)] : []),
-      'Open PROSPECTS on the season screen to see the full reports.',
-    ];
-    const title = n ? `SCOUTING: ${n} NEW REPORT${n === 1 ? '' : 'S'}` : `SCOUTING: ${done.potentials.length} POTENTIAL GUESS${done.potentials.length === 1 ? '' : 'ES'}`;
-    this.news = leagueNews(this.news, year, week, title, body, true);
+    const msg = scoutingMessage(l, scoutWeek(l));
+    if (msg) this.news = scoutNews(this.news, year, week, msg.title, msg.body);
   }
 
   /** 7a: the draft class as the user's scouts see it: their board, best first. */

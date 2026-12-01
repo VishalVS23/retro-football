@@ -663,6 +663,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
           <div class="ss-title">${newsText(open.title, false).toUpperCase()}</div>
           ${open.body.map((b) => `<p>${newsText(b, true)}</p>`).join('')}
           ${box}${open.offerId !== undefined ? offerHtml(open.offerId) : ''}
+          ${open.link === 'prospects' && o.prospects ? '<div class="ss-btns"><button type="button" class="ss-btn sim" data-view="prospects">PROSPECTS &gt;</button></div>' : ''}
         </div>`;
     }
     const list = [...news.items].reverse();

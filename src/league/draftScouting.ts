@@ -202,6 +202,53 @@ export function scoutReport(league: League, p: Player): ScoutReport | null {
   };
 }
 
+/**
+ * The inbox message for a week's scouting (null = nothing opened). Focus players get a line each;
+ * players from the region / position assignments (whole groups open in the same week) get one
+ * summary line per assignment with how many of each grade.
+ */
+export function scoutingMessage(league: League, done: { reports: number[]; potentials: number[] }): { title: string; body: string[] } | null {
+  const s = league.draftScout;
+  if (!s || (!done.reports.length && !done.potentials.length)) return null;
+  const focus = new Set(s.focus);
+  const line = (id: number) => {
+    const p = league.players[id];
+    const r = scoutReport(league, p);
+    const school = p.college === undefined ? '' : `, ${COLLEGES[p.college]?.name ?? ''}`;
+    return `{p:${id}} (${p.position}${school})${r ? `: grade ${r.grade}, looks like ${r.role.toLowerCase()} right now` : ''}${r?.potential ? `, potential ${starWords(r.potential)}` : ''}.`;
+  };
+  /** Who a non-focus player came through: the region if he's in it, else the position. */
+  const label = (id: number) => {
+    const p = league.players[id];
+    return s.region !== null && conferenceOf(p) === s.region ? `${COLLEGE_CONFERENCES[s.region].region} region` : `${p.position}`;
+  };
+  const group = (ids: number[]) => {
+    const out = new Map<string, number[]>();
+    for (const id of ids.filter((x) => !focus.has(x))) out.set(label(id), [...(out.get(label(id)) ?? []), id]);
+    return out;
+  };
+  const gradeCounts = (ids: number[]) => {
+    const n: Record<Grade, number> = { A: 0, B: 0, C: 0, D: 0 };
+    for (const id of ids) {
+      const g = scoutReport(league, league.players[id])?.grade;
+      if (g) n[g]++;
+    }
+    return (['A', 'B', 'C', 'D'] as Grade[]).filter((g) => n[g]).map((g) => `${n[g]} grade ${g}`).join(', ');
+  };
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const body: string[] = [];
+  const focusReports = done.reports.filter((id) => focus.has(id));
+  const focusPotentials = done.potentials.filter((id) => focus.has(id) && !done.reports.includes(id));
+  if (focusReports.length) body.push('From your focus list:', ...focusReports.map(line));
+  if (focusPotentials.length) body.push('Potential guesses ready (70% scouted):', ...focusPotentials.map(line));
+  for (const [who, ids] of group(done.reports)) body.push(`Your ${who} scouts finished ${plural(ids.length, 'report', 'reports')}: ${gradeCounts(ids)}.`);
+  for (const [who, ids] of group(done.potentials)) body.push(`Your ${who} scouts now have a potential guess on ${plural(ids.length, 'player', 'players')}.`);
+  body.push('See every report on PROSPECTS: the grade column shows who is who.');
+  const n = done.reports.length;
+  const title = n ? `SCOUTING: ${plural(n, 'NEW REPORT', 'NEW REPORTS')}` : `SCOUTING: ${plural(done.potentials.length, 'POTENTIAL GUESS', 'POTENTIAL GUESSES')}`;
+  return { title, body };
+}
+
 /** Light check of saved scouting (ids must exist). */
 export function sanitizeDraftScout(raw: unknown, playerCount: number): DraftScout | null {
   if (!raw || typeof raw !== 'object') return null;

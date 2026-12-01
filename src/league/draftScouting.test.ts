@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateLeague, sanitizeLeague, type League } from './league';
 import { classProspects, ensureDraftClass } from './draftClass';
-import { SCOUTING, draftScout, knowledgeOf, scoutReport, scoutWeek, setPosition, setRegion, toggleFocus } from './draftScouting';
+import { SCOUTING, draftScout, knowledgeOf, scoutReport, scoutWeek, scoutingMessage, setPosition, setRegion, toggleFocus } from './draftScouting';
 import { SCOUT } from './prospects';
 import { stars } from '../players/display';
 import { COLLEGES } from './colleges';
@@ -70,6 +70,31 @@ describe('draft scouting', () => {
     }
     expect(seen).toEqual([p.id]);
     expect(pot).toEqual([p.id]);
+  });
+
+  it('names focus players in the message but sums up a whole region in one line', () => {
+    const l = league();
+    const list = classProspects(l);
+    const star = list.find((p) => COLLEGES[p.college!].conference !== 2)!;
+    toggleFocus(l, star.id);
+    setRegion(l, 2);
+    const region = list.filter((p) => COLLEGES[p.college!].conference === 2);
+    let msgs: { title: string; body: string[] }[] = [];
+    // Sharing the points with a focus player, the region takes about 20 weeks to reach 40%.
+    for (let i = 0; i < 25; i++) {
+      const m = scoutingMessage(l, scoutWeek(l));
+      if (m) msgs.push(m);
+    }
+    const all = msgs.flatMap((m) => m.body);
+    // The focus player by name; no region player by name.
+    expect(all.some((b) => b.includes(`{p:${star.id}}`))).toBe(true);
+    expect(region.some((p) => all.some((b) => b.includes(`{p:${p.id}}`)))).toBe(false);
+    const summary = all.find((b) => b.startsWith('Your Midwest region scouts finished'))!;
+    expect(summary).toContain(`${region.length} reports`);
+    expect(summary).toMatch(/grade [ABCD]/);
+    expect(msgs.every((m) => m.body.length <= 8)).toBe(true);
+    msgs = [];
+    expect(scoutingMessage(l, { reports: [], potentials: [] })).toBeNull();
   });
 
   it('limits the focus list and toggles players off', () => {
