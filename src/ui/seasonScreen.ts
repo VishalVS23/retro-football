@@ -150,6 +150,10 @@ export interface ProspectRow {
   ranges: string[];
   /** e.g. "R1" / "UDFA". */
   round: string;
+  /** 7b: how well your scouts know him (%), on your focus list, and his report grade (null = no report yet). */
+  known: number;
+  focus: boolean;
+  grade: string | null;
 }
 export interface ProspectsScreen {
   /** e.g. "SEASON 2 DRAFT". */
@@ -158,10 +162,22 @@ export interface ProspectsScreen {
   outlook: string;
   rows: () => ProspectRow[];
   onPlayer: (id: number) => void;
+  /** 7b: your scouts' assignments. */
+  scouting: {
+    summary: string;
+    region: number | null;
+    position: string | null;
+    regions: readonly string[];
+    positions: readonly string[];
+    onRegion: (region: number | null) => void;
+    onPosition: (pos: string | null) => void;
+  };
 }
 /** 7a: the prospects view's filter (kept while the screen reopens). */
 let prPos = 'ALL';
-const PR_POS = ['ALL', 'QB', 'RB', 'WR', 'TE', 'OL', 'DL', 'LB', 'CB', 'S', 'K/P'];
+const PR_POS = ['ALL', 'FOCUS', 'QB', 'RB', 'WR', 'TE', 'OL', 'DL', 'LB', 'CB', 'S', 'K/P'];
+/** 7b: the scouts' assignment panel is open (kept while the screen reopens). */
+let prAssign = false;
 
 /** 6c-2: the free agents view's filter (kept while the screen reopens). */
 let faPos = 'ALL';
@@ -323,24 +339,39 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
   /** 7a: the draft class, board order (what your scouts know), filter by position. */
   const prospectsView = () => {
     const pr = o.prospects!;
-    const list = pr.rows().filter((r) => prPos === 'ALL' || (prPos === 'K/P' ? r.pos === 'K' || r.pos === 'P' : r.pos === prPos));
+    const list = pr
+      .rows()
+      .filter((r) => prPos === 'ALL' || (prPos === 'FOCUS' ? r.focus : prPos === 'K/P' ? r.pos === 'K' || r.pos === 'P' : r.pos === prPos));
     const rowsHtml = list
       .slice(0, FA_SHOW)
       .map(
-        (r) => `<button type="button" class="ss-pr" data-prospect="${r.id}">
+        (r) => `<button type="button" class="ss-pr${r.focus ? ' focus' : ''}" data-prospect="${r.id}">
           <span class="ss-rank">${r.rank}</span>
           <span class="ss-lpos">${esc(r.pos)}</span>
-          <span class="ss-faname">${esc(r.name)}<small>${r.age} · ${esc(r.school.toUpperCase())}</small></span>
-          <span class="ss-fastars">${starText(r.stars)}</span>
+          <span class="ss-faname">${r.focus ? '<b class="ss-prstar">*</b> ' : ''}${esc(r.name)}<small>${r.age} · ${esc(r.school.toUpperCase())} · <span class="${r.known > 15 ? 'ss-prknown' : ''}">${r.known}%</span></small></span>
+          <span class="ss-fastars">${r.grade ? `<span class="ss-prgrade g-${r.grade}">${r.grade}</span>` : `<span class="ss-prst">${starText(r.stars)}</span>`}</span>
           ${r.ranges.map((x) => `<span class="ss-prr">${esc(x)}</span>`).join('')}
           <span class="ss-prround">${esc(r.round)}</span>
         </button>`,
       )
       .join('');
     const more = list.length > FA_SHOW ? `<div class="ss-note">THE TOP ${FA_SHOW} OF ${list.length} SHOWN. PICK A POSITION TO SEE MORE.</div>` : '';
+    const sc = pr.scouting;
+    const chip = (attr: string, value: string, label: string, on: boolean) => `<button type="button" class="ss-chip${on ? ' on' : ''}" ${attr}="${value}">${label}</button>`;
+    const assign = prAssign
+      ? `<div class="ss-prassign">
+          <div class="ss-h">REGION (ONE COLLEGE CONFERENCE)</div>
+          <div class="ss-cats">${chip('data-scregion', 'none', 'NONE', sc.region === null)}${sc.regions.map((r, i) => chip('data-scregion', String(i), esc(r.toUpperCase()), sc.region === i)).join('')}</div>
+          <div class="ss-h">POSITION (EVERY PLAYER THERE)</div>
+          <div class="ss-cats">${chip('data-scpos', 'none', 'NONE', sc.position === null)}${sc.positions.map((p) => chip('data-scpos', p, p, sc.position === p)).join('')}</div>
+          <div class="ss-note">FOCUS LIST: OPEN A PLAYER AND TAP ADD TO FOCUS LIST. THE POINTS ARE SHARED BETWEEN THE ASSIGNMENTS YOU USE, AND SPLIT BETWEEN THEIR PLAYERS: FEWER PLAYERS = FASTER. A REPORT OPENS AT 40%, A POTENTIAL GUESS AT 70%.</div>
+        </div>`
+      : '';
     return `
       <div class="ss-head"><div class="ss-title">DRAFT PROSPECTS · ${esc(pr.title)}</div></div>
       <div class="ss-note">${esc(pr.outlook)}</div>
+      <div class="ss-prscout"><span>YOUR SCOUTS: ${esc(sc.summary)}</span><button type="button" class="ss-chip${prAssign ? ' on' : ''}" data-act="scouts">${prAssign ? 'DONE' : 'ASSIGN SCOUTS'}</button></div>
+      ${assign}
       <div class="ss-cats">${PR_POS.map((p) => `<button type="button" class="ss-chip${prPos === p ? ' on' : ''}" data-prpos="${p}">${p}</button>`).join('')}</div>
       <div class="ss-note">RATINGS ARE RANGES: WHAT YOUR SCOUTS KNOW, NOT THE TRUTH. THE BOARD AND ROUNDS ARE THEIR GUESS. TAP A PLAYER FOR HIS FULL REPORT.</div>
       <div class="ss-falist">${rowsHtml || '<div class="ss-note">NOBODY HERE.</div>'}</div>${more}`;
@@ -698,6 +729,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
     const nav = target.closest<HTMLElement>('[data-view]');
     if (nav) {
       view = nav.dataset.view as View;
+      if (view === 'prospects') prAssign = false; // the assignment panel only stays open while you change things
       weekDetail = null;
       newsItem = null;
       render();
@@ -756,6 +788,23 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
     const prBtn = target.closest<HTMLElement>('[data-prospect]');
     if (prBtn) {
       o.prospects?.onPlayer(Number(prBtn.dataset.prospect));
+      return;
+    }
+    const scRegion = target.closest<HTMLElement>('[data-scregion]');
+    if (scRegion) {
+      const v = scRegion.dataset.scregion!;
+      o.prospects?.scouting.onRegion(v === 'none' ? null : Number(v));
+      return;
+    }
+    const scPos = target.closest<HTMLElement>('[data-scpos]');
+    if (scPos) {
+      const v = scPos.dataset.scpos!;
+      o.prospects?.scouting.onPosition(v === 'none' ? null : v);
+      return;
+    }
+    if (target.closest('[data-act="scouts"]')) {
+      prAssign = !prAssign;
+      render();
       return;
     }
     const prPosBtn = target.closest<HTMLElement>('[data-prpos]');

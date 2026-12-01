@@ -11,6 +11,7 @@
 import { ATTRIBUTE_KEYS, ATTR_MAX, ATTR_MIN, POSITION_WEIGHTS, type AttributeKey } from '../players/attributes';
 import { stars } from '../players/display';
 import type { Player } from '../players/player';
+import type { Position } from '../players/positions';
 
 export const SCOUT = {
   /** What everyone knows about every prospect without scouting him. */
@@ -22,10 +23,12 @@ export const SCOUT = {
   /** Picks a round (the board's order decides the projected round). */
   picksPerRound: 32,
   rounds: 4,
+  /** Boards rank kickers and punters this many rating points lower (teams rarely spend early picks on them). */
+  boardPenalty: { K: 4, P: 4 } as Partial<Record<Position, number>>,
 };
 
-/** A fixed number in [-1, 1) for a prospect and one of his attributes. */
-function errorOf(id: number, key: number): number {
+/** A fixed number in [-1, 1) for a prospect and one of his attributes (key 99 = his potential). */
+export function errorOf(id: number, key: number): number {
   let h = Math.imul(id + 1, 0x9e3779b1) ^ Math.imul(key + 7, 0x85ebca6b);
   h ^= h >>> 15;
   h = Math.imul(h, 0x2c1b3c6d);
@@ -67,9 +70,9 @@ export function starEstimate(p: Player, knowledge: number): { stars: number; lo:
   return { stars: stars(e.mid), lo: stars(e.lo), hi: stars(e.hi) };
 }
 
-/** Prospects best first by what's known about them (ties: lower id first). */
+/** Prospects best first by what's known about them, kickers / punters lower (ties: lower id first). */
 export function boardOrder(prospects: readonly Player[], knowledgeOf: (p: Player) => number): Player[] {
-  const est = new Map(prospects.map((p) => [p.id, ratingEstimate(p, knowledgeOf(p)).mid]));
+  const est = new Map(prospects.map((p) => [p.id, ratingEstimate(p, knowledgeOf(p)).mid - (SCOUT.boardPenalty[p.position] ?? 0)]));
   return [...prospects].sort((a, b) => est.get(b.id)! - est.get(a.id)! || a.id - b.id);
 }
 

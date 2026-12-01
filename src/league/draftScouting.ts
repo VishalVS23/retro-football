@@ -1,0 +1,216 @@
+/**
+ * Scouting the draft class (Stage 7b). Pure logic, no dice.
+ *
+ * Your chief scout (a stand-in until Stage 8's staff: average skill) has SCOUTING.pointsPerWeek
+ * points every week of the season, playoffs included. They go to up to three assignments at once:
+ * a FOCUS LIST of players you pick, one REGION (a college conference) and one POSITION. Each
+ * assignment's share is split evenly between its players; a player in two assignments gets both.
+ * Points raise his knowledge (prospects.ts: narrower ranges), with diminishing returns:
+ * knowledge = 100 - (100 - knowledge) x e^(-points x rate). Reports open at 40%, a potential guess at 70%.
+ *
+ * Only the user's team scouts this way (AI teams' reads come with draft day, 7d).
+ */
+import { POSITIONS, type Position } from '../players/positions';
+import { POSITION_WEIGHTS, type AttributeKey } from '../players/attributes';
+import { currentAbility, ratingWords, type Player } from '../players/player';
+import { stars } from '../players/display';
+import { COLLEGES, COLLEGE_CONFERENCES } from './colleges';
+import { classProspects } from './draftClass';
+import { SCOUT, attrRange, errorOf, ratingEstimate } from './prospects';
+import type { League } from './league';
+
+export const SCOUTING = {
+  pointsPerWeek: 100,
+  /** How the week's points are shared between the assignments in use (re-scaled to the ones set). */
+  shares: { focus: 0.4, region: 0.35, position: 0.25 },
+  /** Knowledge gained per point (see the formula above): 3 focus players reach ~70% in about 4 weeks. */
+  rate: 0.019,
+  focusMax: 8,
+  reportAt: 40,
+  potentialAt: 70,
+};
+
+export interface DraftScout {
+  /** The draft class being scouted (a new class starts again from basic knowledge). */
+  year: number;
+  /** Knowledge per prospect id (missing = basic). */
+  knowledge: Record<number, number>;
+  focus: number[];
+  /** College conference index, or null. */
+  region: number | null;
+  position: Position | null;
+}
+
+/** The user's scouting for the current class (made, or started again for a new class; assignments carry over). */
+export function draftScout(league: League): DraftScout | null {
+  const cls = league.draftClass;
+  if (!cls) return null;
+  const s = league.draftScout;
+  if (s?.year === cls.year) return s;
+  const fresh: DraftScout = { year: cls.year, knowledge: {}, focus: [], region: s?.region ?? null, position: s?.position ?? null };
+  league.draftScout = fresh;
+  return fresh;
+}
+
+/** How well the user's scouts know a prospect (0-100). */
+export function knowledgeOf(league: League, p: Player): number {
+  const s = league.draftScout;
+  const k = s && s.year === p.prospect ? s.knowledge[p.id] : undefined;
+  return Math.max(SCOUT.basicKnowledge, k ?? SCOUT.basicKnowledge);
+}
+
+const conferenceOf = (p: Player) => (p.college === undefined ? -1 : (COLLEGES[p.college]?.conference ?? -1));
+
+/** Who each assignment covers right now (still-undrafted prospects of the class). */
+export function assignmentPlayers(league: League, s: DraftScout) {
+  const all = classProspects(league);
+  return {
+    focus: s.focus.map((id) => league.players[id]).filter((p) => p && p.prospect === s.year),
+    region: s.region === null ? [] : all.filter((p) => conferenceOf(p) === s.region),
+    position: s.position === null ? [] : all.filter((p) => p.position === s.position),
+  };
+}
+
+/** Points per player this week, by id. */
+export function weeklyPoints(league: League, s: DraftScout): Map<number, number> {
+  const groups = assignmentPlayers(league, s);
+  const keys = (['focus', 'region', 'position'] as const).filter((k) => groups[k].length);
+  const total = keys.reduce((a, k) => a + SCOUTING.shares[k], 0);
+  const pts = new Map<number, number>();
+  for (const k of keys) {
+    const each = (SCOUTING.pointsPerWeek * SCOUTING.shares[k]) / total / groups[k].length;
+    for (const p of groups[k]) pts.set(p.id, (pts.get(p.id) ?? 0) + each);
+  }
+  return pts;
+}
+
+/** One week of scouting. Returns the players whose report (40%) or potential guess (70%) just opened. */
+export function scoutWeek(league: League): { reports: number[]; potentials: number[] } {
+  const s = draftScout(league);
+  const out = { reports: [] as number[], potentials: [] as number[] };
+  if (!s) return out;
+  for (const [id, pts] of weeklyPoints(league, s)) {
+    const before = knowledgeOf(league, league.players[id]);
+    const after = Math.min(100, 100 - (100 - before) * Math.exp(-pts * SCOUTING.rate));
+    s.knowledge[id] = Math.round(after * 10) / 10;
+    if (before < SCOUTING.reportAt && s.knowledge[id] >= SCOUTING.reportAt) out.reports.push(id);
+    if (before < SCOUTING.potentialAt && s.knowledge[id] >= SCOUTING.potentialAt) out.potentials.push(id);
+  }
+  return out;
+}
+
+/** Adds or removes a player on the focus list. Returns why not, or null when done. */
+export function toggleFocus(league: League, id: number): string | null {
+  const s = draftScout(league);
+  const p = league.players[id];
+  if (!s || !p || p.prospect !== s.year) return 'HE ISN\'T IN THIS DRAFT CLASS';
+  const i = s.focus.indexOf(id);
+  if (i >= 0) {
+    s.focus.splice(i, 1);
+    return null;
+  }
+  if (s.focus.length >= SCOUTING.focusMax) return `THE FOCUS LIST IS FULL (${SCOUTING.focusMax})`;
+  s.focus.push(id);
+  return null;
+}
+
+export function setRegion(league: League, region: number | null) {
+  const s = draftScout(league);
+  if (s) s.region = region === null || (region >= 0 && region < COLLEGE_CONFERENCES.length) ? region : null;
+}
+
+export function setPosition(league: League, pos: Position | null) {
+  const s = draftScout(league);
+  if (s) s.position = pos;
+}
+
+export type Grade = 'A' | 'B' | 'C' | 'D';
+
+export interface ScoutReport {
+  grade: Grade;
+  /** His best and worst key ratings by what the scouts see (the middle of each range). */
+  strengths: AttributeKey[];
+  weaknesses: AttributeKey[];
+  /** e.g. "A STARTER" (ratingWords of the estimate). */
+  role: string;
+  /** A rostered player at his position rated close to the estimate (null = none). */
+  comparable: number | null;
+  /** 70%+: potential in stars (a guess: can be wrong). */
+  potential: [number, number] | null;
+}
+
+/** ratingWords with an article, for "looks like a starter right now". */
+const ROLE_WORDS: Record<string, string> = {
+  Elite: 'AN ELITE PLAYER',
+  Star: 'A STAR',
+  'Solid starter': 'A SOLID STARTER',
+  Starter: 'A STARTER',
+  Backup: 'A BACKUP',
+  Fringe: 'A FRINGE PLAYER',
+};
+
+/** "3-4 stars" / "5 stars" for a potential guess. */
+export const starWords = ([lo, hi]: [number, number]) => (lo === hi ? `${lo} star${lo === 1 ? '' : 's'}` : `${lo}-${hi} stars`);
+
+export function gradeOf(rating: number): Grade {
+  if (rating >= 14) return 'A';
+  if (rating >= 12.5) return 'B';
+  if (rating >= 10.5) return 'C';
+  return 'D';
+}
+
+/** The scout report (from what's known: a well-scouted bust can still read well). Null below 40%. */
+export function scoutReport(league: League, p: Player): ScoutReport | null {
+  const k = knowledgeOf(league, p);
+  if (k < SCOUTING.reportAt) return null;
+  const est = ratingEstimate(p, k).mid;
+  const weights = POSITION_WEIGHTS[p.position];
+  // The ratings that matter at his position (kickers have few: then all of them), never the same one twice.
+  let keys = (Object.keys(weights) as AttributeKey[]).filter((key) => (weights[key] ?? 0) >= 2);
+  if (keys.length < 4) keys = Object.keys(weights) as AttributeKey[];
+  const mid = (key: AttributeKey) => {
+    const [lo, hi] = attrRange(p, key, k);
+    return (lo + hi) / 2;
+  };
+  const sorted = [...keys].sort((a, b) => mid(b) - mid(a) || (weights[b] ?? 0) - (weights[a] ?? 0));
+  let comparable: number | null = null;
+  let best = Infinity;
+  for (const t of league.teams)
+    for (const id of t.roster) {
+      const q = league.players[id];
+      if (q.position !== p.position) continue;
+      const d = Math.abs(currentAbility(q) - est);
+      if (d < best) {
+        best = d;
+        comparable = id;
+      }
+    }
+  let potential: [number, number] | null = null;
+  if (k >= SCOUTING.potentialAt) {
+    const half = SCOUT.maxHalfWidth * (1 - k / 100);
+    const guess = p.potential + errorOf(p.id, 99) * SCOUT.errorShare * half;
+    const now = stars(est);
+    potential = [Math.max(now, stars(guess - half)), Math.max(now, stars(guess + half))];
+  }
+  return {
+    grade: gradeOf(est),
+    strengths: sorted.slice(0, 2),
+    weaknesses: sorted.slice(-2).reverse(),
+    role: ROLE_WORDS[ratingWords(est)] ?? ratingWords(est).toUpperCase(),
+    comparable,
+    potential,
+  };
+}
+
+/** Light check of saved scouting (ids must exist). */
+export function sanitizeDraftScout(raw: unknown, playerCount: number): DraftScout | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const s = raw as Partial<DraftScout>;
+  if (!Number.isInteger(s.year) || !s.knowledge || typeof s.knowledge !== 'object' || !Array.isArray(s.focus)) return null;
+  const okId = (id: unknown) => Number.isInteger(id) && (id as number) >= 0 && (id as number) < playerCount;
+  const knowledge: Record<number, number> = {};
+  for (const [id, v] of Object.entries(s.knowledge)) if (okId(Number(id)) && typeof v === 'number' && v >= 0 && v <= 100) knowledge[Number(id)] = v;
+  const region = Number.isInteger(s.region) && (s.region as number) >= 0 && (s.region as number) < COLLEGE_CONFERENCES.length ? (s.region as number) : null;
+  const position = POSITIONS.includes(s.position as Position) ? (s.position as Position) : null;
+  return { year: s.year!, knowledge, focus: s.focus.filter(okId).slice(0, SCOUTING.focusMax), region, position };
+}

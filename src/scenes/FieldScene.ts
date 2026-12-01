@@ -199,11 +199,12 @@ import { GRADE_SHORT } from '../finance/negotiation';
 import { ATTR_SHORT, CARD_ATTRS, keyAttributes, stars as ratingStars } from '../players/display';
 import { classOutlook, classProspects, ensureDraftClass } from '../league/draftClass';
 import { SCOUT, attrRange, boardOrder, knowledgeWords, projectedRound, ratingEstimate, roundText, starEstimate } from '../league/prospects';
-import { collegeText } from '../league/colleges';
+import { COLLEGE_CONFERENCES, collegeText } from '../league/colleges';
+import { SCOUTING, draftScout, knowledgeOf, scoutReport, scoutWeek, setPosition, setRegion, starWords, toggleFocus, weeklyPoints } from '../league/draftScouting';
 import { closeProspectCard, openProspectCard } from '../ui/prospectCard';
 import type { ProspectRow, ProspectsScreen } from '../ui/seasonScreen';
 import { ATTRIBUTE_NAMES, PHYSICAL, type AttributeKey } from '../players/attributes';
-import { ACTIVE_MAX, POSITION_NAMES, type Position } from '../players/positions';
+import { ACTIVE_MAX, POSITIONS, POSITION_NAMES, type Position } from '../players/positions';
 import { isManual, moveInDepth, resetDepth } from '../league/depth';
 import { answerTrade, askingPackage, checkTrade, ensurePicks, executeTrade, FAIR_WORDS, fairness, pickId, TRADE_DEADLINE_WEEK, tradeCtx, tradeSummary, tradeWindowOpen, type Trade } from '../finance/trades';
 import { closeTradeScreen, openTradeScreen, type TradeDraft, type TradeItem } from '../ui/tradeScreen';
@@ -3170,7 +3171,7 @@ export class FieldScene extends Phaser.Scene {
    * 4a: the season screen (the season's home): this week's game, standings, schedule. Closes
    * whatever was open; the field underneath waits. `resultsWeek` = show that week's scores.
    */
-  private openSeason(resultsWeek?: number, startView?: 'fa' | 'inbox', startNews?: number) {
+  private openSeason(resultsWeek?: number, startView?: 'fa' | 'inbox' | 'prospects', startNews?: number) {
     const l = this.league;
     const s = this.season;
     if (!l || l.userTeamId === null || !s) return;
@@ -3295,6 +3296,8 @@ export class FieldScene extends Phaser.Scene {
       ...(this.prospectsScreen() && { prospects: this.prospectsScreen() }),
       stats: () => this.seasonStats(),
       onPlayer: (id) => {
+        // 7b: a draft prospect (named in a scouting message) opens his prospect card.
+        if (l.players[id]?.prospect !== undefined) return this.openProspect(id);
         const team = l.teams.find((t) => t.roster.includes(id) || t.practice.includes(id));
         if (team) this.openTeamOf(team.id, id, true);
       },
@@ -3758,9 +3761,31 @@ export class FieldScene extends Phaser.Scene {
     };
   }
 
-  /** 7a: how well the user's scouts know a prospect (7b: scouting raises it). */
-  private knowledgeOf(_p: Player): number {
-    return SCOUT.basicKnowledge;
+  /** 7a / 7b: how well the user's scouts know a prospect. */
+  private knowledgeOf(p: Player): number {
+    return this.league ? knowledgeOf(this.league, p) : SCOUT.basicKnowledge;
+  }
+
+  /** 7b: after each week of the season (playoffs too): the scouts' points, and an inbox note when reports open. */
+  private scoutTheWeek(year: number, week: number) {
+    const l = this.league;
+    if (!l) return;
+    const done = scoutWeek(l);
+    if (!done.reports.length && !done.potentials.length) return;
+    const line = (id: number) => {
+      const p = l.players[id];
+      const r = scoutReport(l, p);
+      return `{p:${id}} (${p.position}, ${collegeText(p.college).school})${r ? `: grade ${r.grade}, looks like ${r.role.toLowerCase()} right now` : ''}${r?.potential ? `, potential ${starWords(r.potential)}` : ''}.`;
+    };
+    const n = done.reports.length;
+    const potOnly = done.potentials.filter((id) => !done.reports.includes(id));
+    const body = [
+      ...(n ? [`New scout report${n === 1 ? '' : 's'}:`, ...done.reports.map(line)] : []),
+      ...(potOnly.length ? ['Potential guesses ready (70% scouted):', ...potOnly.map(line)] : []),
+      'Open PROSPECTS on the season screen to see the full reports.',
+    ];
+    const title = n ? `SCOUTING: ${n} NEW REPORT${n === 1 ? '' : 'S'}` : `SCOUTING: ${done.potentials.length} POTENTIAL GUESS${done.potentials.length === 1 ? '' : 'ES'}`;
+    this.news = leagueNews(this.news, year, week, title, body, true);
   }
 
   /** 7a: the draft class as the user's scouts see it: their board, best first. */
@@ -3773,6 +3798,7 @@ export class FieldScene extends Phaser.Scene {
   private prospectsScreen(): ProspectsScreen | undefined {
     const cls = this.league?.draftClass;
     if (!cls) return undefined;
+    const scout = draftScout(this.league!);
     const o = classOutlook(cls);
     const outlook = [`${o.overall === 'AVERAGE' ? 'AN' : 'A'} ${o.overall} CLASS`, o.deep.length ? `DEEP AT ${o.deep.join(', ')}` : '', o.thin.length ? `THIN AT ${o.thin.join(', ')}` : '']
       .filter(Boolean)
@@ -3798,10 +3824,47 @@ export class FieldScene extends Phaser.Scene {
               return `${ATTR_SHORT[a]} ${lo === hi ? lo : `${lo}-${hi}`}`;
             }),
             round: r ? `R${r}` : 'UDFA',
+            known: Math.round(k),
+            focus: !!scout?.focus.includes(p.id),
+            grade: scoutReport(this.league!, p)?.grade ?? null,
           };
         })),
       onPlayer: (id) => this.openProspect(id),
+      scouting: {
+        summary: this.scoutSummary(),
+        region: scout?.region ?? null,
+        position: scout?.position ?? null,
+        regions: COLLEGE_CONFERENCES.map((c) => c.region),
+        positions: POSITIONS,
+        onRegion: (r) => {
+          setRegion(this.league!, r);
+          this.afterScoutChange();
+        },
+        onPosition: (pos) => {
+          setPosition(this.league!, (pos as Position | null) ?? null);
+          this.afterScoutChange();
+        },
+      },
     };
+  }
+
+  /** 7b: e.g. "100 POINTS A WEEK · FOCUS 3/8 · REGION: NORTHEAST · POSITION: QB". */
+  private scoutSummary(): string {
+    const s = this.league ? draftScout(this.league) : null;
+    if (!s) return 'NO CLASS TO SCOUT';
+    const parts = [
+      s.focus.length ? `FOCUS ${s.focus.length}/${SCOUTING.focusMax}` : '',
+      s.region !== null ? `REGION: ${COLLEGE_CONFERENCES[s.region].region.toUpperCase()}` : '',
+      s.position ? `POSITION: ${s.position}` : '',
+    ].filter(Boolean);
+    return parts.length ? `${SCOUTING.pointsPerWeek} POINTS A WEEK · ${parts.join(' · ')}` : 'NOTHING ASSIGNED: THEY ARE IDLE';
+  }
+
+  /** 7b: an assignment changed: save, and redraw the prospects view. */
+  private afterScoutChange(reopen?: number) {
+    void setLeague(this.league!);
+    this.openSeason(undefined, 'prospects');
+    if (reopen !== undefined) this.openProspect(reopen);
   }
 
   /** 7a: one prospect's card (on top of the season screen). */
@@ -3818,6 +3881,9 @@ export class FieldScene extends Phaser.Scene {
     };
     const keys = keyAttributes(p.position);
     const est = ratingEstimate(p, k);
+    const scout = draftScout(l);
+    const focusOn = !!scout?.focus.includes(id);
+    const rep = scoutReport(l, p);
     openProspectCard({
       name: `${p.firstName} ${p.lastName}`,
       pos: p.position,
@@ -3835,8 +3901,33 @@ export class FieldScene extends Phaser.Scene {
       knowledgeWords: knowledgeWords(k),
       key: keys.map(attr),
       other: [{ title: 'PHYSICAL', rows: PHYSICAL.filter((x) => !keys.includes(x)).map(attr) }],
+      focus: {
+        on: focusOn,
+        problem: !focusOn && (scout?.focus.length ?? 0) >= SCOUTING.focusMax ? `THE FOCUS LIST IS FULL (${SCOUTING.focusMax})` : null,
+        onToggle: () => {
+          toggleFocus(l, id);
+          this.afterScoutChange(id);
+        },
+      },
+      weekly: scout ? (weeklyPoints(l, scout).get(id) ?? 0) : 0,
+      report: rep && {
+        grade: rep.grade,
+        strengths: rep.strengths.map((a) => ATTRIBUTE_NAMES[a].toUpperCase()),
+        weaknesses: rep.weaknesses.map((a) => ATTRIBUTE_NAMES[a].toUpperCase()),
+        role: rep.role,
+        comparable: rep.comparable === null ? null : this.comparableText(rep.comparable),
+        potential: rep.potential && starWords(rep.potential).toUpperCase(),
+      },
       onClose: () => {},
     });
+  }
+
+  /** 7b: "B. KNOX (BAL, 13.1)": a league player like this prospect. */
+  private comparableText(id: number): string {
+    const l = this.league!;
+    const q = l.players[id];
+    const team = l.teams.find((t) => t.roster.includes(id));
+    return `${q.firstName[0]}. ${q.lastName}`.toUpperCase() + (team ? ` (${team.abbr})` : '');
   }
 
   private faRows(): FaRow[] {
@@ -4188,6 +4279,8 @@ export class FieldScene extends Phaser.Scene {
       // 5a: the week's news (results, players of the week, the playoff race, ...).
       if (l.userTeamId !== null)
         this.news = weekNews(this.news, { season: next, teams: this.newsTeams(), boxes: this.leagueStats.boxes, player: (id) => l.players[id], userTeamId: l.userTeamId }, week, FieldScene.CONF_SHORT);
+      // 7b: the scouts' week (regular season and playoffs).
+      this.scoutTheWeek(s.year, week);
       // 6b-2: offers sent during the week get their answers.
       this.answerPendingOffers(week);
       // 6b-3: the season just ended: players with a big season and a cheap deal ask for a new one.

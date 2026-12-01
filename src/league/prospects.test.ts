@@ -63,6 +63,13 @@ describe('scouting ranges', () => {
     expect(order.some((p, i) => Math.abs(i - trueRank.get(p.id)!) >= 25)).toBe(true);
   });
 
+  it('keeps kickers and punters out of the first round', () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const top = boardOrder(prospects(seed), () => SCOUT.basicKnowledge).slice(0, 32);
+      expect(top.filter((p) => p.position === 'K' || p.position === 'P').length).toBeLessThanOrEqual(1);
+    }
+  });
+
   it('projects rounds from the board rank', () => {
     expect(projectedRound(0)).toBe(1);
     expect(projectedRound(31)).toBe(1);

@@ -182,3 +182,62 @@
     flex-basis: 150px;
   }
 }
+
+/* 7b: focus list button and the scout report */
+.pc-btns {
+  margin: 6px 0;
+}
+.pc-focus {
+  padding: 8px 10px;
+  font-size: 8px;
+  background: #ffd166;
+  color: var(--pc-navy) !important;
+  border: 2px solid var(--pc-navy);
+  border-radius: 3px;
+  box-shadow: 0 3px 0 var(--pc-navy);
+}
+.pc-focus.on {
+  background: #9ec5ff;
+}
+.pc-focus:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.pc-report {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 8px;
+  background: var(--pc-card);
+  border: 2px solid var(--pc-navy);
+  border-radius: 3px;
+}
+.pc-grade {
+  flex: none;
+  width: 30px;
+  padding: 8px 0;
+  font-size: 14px;
+  text-align: center;
+  color: var(--pc-navy);
+  border: 2px solid var(--pc-navy);
+  border-radius: 3px;
+}
+.pc-grade.g-A {
+  background: #2fbf5a;
+}
+.pc-grade.g-B {
+  background: #9be37a;
+}
+.pc-grade.g-C {
+  background: #ffd166;
+}
+.pc-grade.g-D {
+  background: #ff9f43;
+}
+.pc-line {
+  font-size: 8px;
+  line-height: 1.8;
+}
+.pc-line span {
+  color: var(--pc-dim);
+}

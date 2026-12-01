@@ -32,6 +32,12 @@ export interface ProspectCardData {
   knowledgeWords: string;
   key: ProspectAttr[];
   other: { title: string; rows: ProspectAttr[] }[];
+  /** 7b: the focus list (on it, why he can't be added) and the button. */
+  focus: { on: boolean; problem: string | null; onToggle: () => void };
+  /** 7b: points a week he gets from your assignments. */
+  weekly: number;
+  /** 7b: the scout report (null = not scouted enough yet). */
+  report: { grade: string; strengths: string[]; weaknesses: string[]; role: string; comparable: string | null; potential: string | null } | null;
   onClose: () => void;
 }
 
@@ -53,6 +59,27 @@ function rangeBar(lo: number, hi: number): string {
 
 const row = (a: ProspectAttr, big: boolean) =>
   `<div class="pc-row${big ? ' big' : ''}"><span class="pc-name">${esc(a.label)}</span>${rangeBar(a.lo, a.hi)}<span class="pc-val">${a.lo === a.hi ? a.lo : `${a.lo}-${a.hi}`}</span></div>`;
+
+/** 7b: the scout report, or what it takes to get one; the potential guess. */
+function reportHtml(d: ProspectCardData): string {
+  const r = d.report;
+  if (!r)
+    return `<div class="pc-h">SCOUT REPORT</div><div class="pc-note">NOT YET: SCOUT HIM TO 40% FOR A REPORT (STRENGTHS, WEAKNESSES, A PLAYER HE COMPARES TO, A GRADE).</div>
+      <div class="pc-h">POTENTIAL</div><div class="pc-note">UNKNOWN: YOUR SCOUTS GUESS AT IT ONCE HE'S 70% SCOUTED.</div>`;
+  return `
+    <div class="pc-h">SCOUT REPORT</div>
+    <div class="pc-report">
+      <div class="pc-grade g-${esc(r.grade)}">${esc(r.grade)}</div>
+      <div>
+        <div class="pc-line"><span>LOOKS LIKE</span> ${esc(r.role)} RIGHT NOW</div>
+        <div class="pc-line"><span>STRENGTHS</span> ${r.strengths.map(esc).join(', ')}</div>
+        <div class="pc-line"><span>WEAKNESSES</span> ${r.weaknesses.map(esc).join(', ')}</div>
+        ${r.comparable ? `<div class="pc-line"><span>PLAYS LIKE</span> ${esc(r.comparable)}</div>` : ''}
+      </div>
+    </div>
+    <div class="pc-h">POTENTIAL</div>
+    <div class="pc-note">${r.potential ? `YOUR SCOUTS' GUESS: ${esc(r.potential)}. A GUESS CAN BE WRONG; PLAYERS START TO DEVELOP IN A LATER UPDATE.` : "UNKNOWN: YOUR SCOUTS GUESS AT IT ONCE HE'S 70% SCOUTED."}</div>`;
+}
 
 export function openProspectCard(d: ProspectCardData) {
   closeProspectCard();
@@ -81,13 +108,14 @@ export function openProspectCard(d: ProspectCardData) {
           <div><span>RATING</span><b>${d.rating.lo.toFixed(1)}-${d.rating.hi.toFixed(1)}</b></div>
         </div>
         <div class="pc-note">SCOUTED: ${Math.round(d.knowledge)}% · ${esc(d.knowledgeWords)}. ${esc(starsLine)}. THE LIT PART OF EACH BAR IS WHERE HIS TRUE RATING IS; SCOUTING HIM NARROWS IT.</div>
+        <div class="pc-note">${d.weekly > 0 ? `YOUR SCOUTS GIVE HIM ${d.weekly.toFixed(1)} POINTS A WEEK.` : 'NONE OF YOUR SCOUTING ASSIGNMENTS COVER HIM.'}${d.focus.problem ? ` ${esc(d.focus.problem)}.` : ''}</div>
+        <div class="pc-btns"><button type="button" class="pc-focus${d.focus.on ? ' on' : ''}" data-act="focus"${!d.focus.on && d.focus.problem ? ' disabled' : ''}>${d.focus.on ? 'REMOVE FROM FOCUS LIST' : 'ADD TO FOCUS LIST'}</button></div>
+        ${reportHtml(d)}
         <div class="pc-h">KEY FOR A ${esc(d.pos)}</div>
         ${d.key.map((a) => row(a, true)).join('')}
         ${d.other.map((g) => `<div class="pc-h">${esc(g.title)}</div>${g.rows.map((a) => row(a, false)).join('')}`).join('')}
         <div class="pc-h">PERSONALITY</div>
         <div class="pc-note">UNKNOWN. INTERVIEWS BEFORE THE DRAFT GIVE HINTS.</div>
-        <div class="pc-h">POTENTIAL</div>
-        <div class="pc-note">UNKNOWN. YOUR SCOUTS' REPORTS WILL GUESS AT IT.</div>
       </div>
     </div>`;
   const done = () => {
@@ -95,7 +123,10 @@ export function openProspectCard(d: ProspectCardData) {
     d.onClose();
   };
   el.addEventListener('click', (e) => {
-    if ((e.target as HTMLElement).closest('[data-act="close"]')) done();
+    const t = e.target as HTMLElement;
+    if (t.closest('[data-act="close"]')) done();
+    const f = t.closest<HTMLButtonElement>('[data-act="focus"]');
+    if (f && !f.disabled) d.focus.onToggle();
   });
   el.addEventListener('pointerdown', (e) => e.stopPropagation());
   const onKey = (e: KeyboardEvent) => {

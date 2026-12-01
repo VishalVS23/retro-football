@@ -19,6 +19,7 @@ import { sanitizeDepth } from './depth';
 import type { DraftPick } from '../finance/trades';
 import { sanitizeOffers, type TradeOffer } from '../finance/tradeOffers';
 import { sanitizeDraftClass, type DraftClass } from './draftClass';
+import { sanitizeDraftScout, type DraftScout } from './draftScouting';
 
 export interface Team extends TeamDef {
   id: number;
@@ -60,6 +61,8 @@ export interface League {
   shopping?: number[];
   /** 7a: the college class for the next draft (draftClass.ts). */
   draftClass?: DraftClass;
+  /** 7b: the user's scouting of that class (draftScouting.ts). */
+  draftScout?: DraftScout;
 }
 
 /** League generation tuning (not on-field feel, so it lives here rather than in feel.ts). */
@@ -299,6 +302,11 @@ export function sanitizeLeague(raw: unknown): League | null {
     const cls = sanitizeDraftClass(l.draftClass, n);
     if (cls) l.draftClass = cls;
     else delete l.draftClass;
+  }
+  if (l.draftScout !== undefined) {
+    const sc = sanitizeDraftScout(l.draftScout, n);
+    if (sc) l.draftScout = sc;
+    else delete l.draftScout;
   }
   for (const t of l.teams) if (t.plan !== undefined && t.plan !== 'contend' && t.plan !== 'retool' && t.plan !== 'rebuild') delete t.plan;
   const user = l.userTeamId;
