@@ -12,7 +12,8 @@ import { ensurePicks } from '../finance/trades';
 import { capFor, capSheet, minSalary } from '../finance/contracts';
 import { currentAbility } from '../players/player';
 import { ACTIVE_MAX, STARTERS, type Position } from '../players/positions';
-import { DRAFT_DAY, draftOver, makePick, onClock, rookieContract, simPicks, startDraft, trimRoster, userBoard } from './draft';
+import { DRAFT_DAY, UDFA, closeDraft, draftOver, makePick, onClock, rookieContract, signUndrafted, simPicks, startDraft, trimPlan, trimRoster, udfaCheck, undraftedBoard, userBoard } from './draft';
+import { PRACTICE_MAX } from '../players/positions';
 
 /** A league whose first season has been played out (playoffs too), with the combine held. */
 function played(seed: number): { l: League; s: Season } {
@@ -126,5 +127,55 @@ describe('the draft (7d)', () => {
       expect(capSheet(l, t.id, 2).space).toBeGreaterThan(-capFor(2) * 0.1);
     }
     expect(firstCut).toBeLessThanOrEqual(2);
+  });
+});
+
+describe('undrafted free agents and final cuts (7e)', () => {
+  const { l, s } = played(9090);
+  startDraft(l, s);
+  simPicks(l, false);
+  const left = closeDraft(l);
+
+  it('everyone left goes to the free-agent pool once (with your scouting kept)', () => {
+    expect(left.length).toBe(224 - 128);
+    expect(closeDraft(l)).toEqual([]);
+    for (const id of left) {
+      const p = l.players[id];
+      expect(p.prospect).toBeUndefined();
+      expect(p.undrafted).toBe(2);
+      expect(p.faSince).toBe(2);
+      expect(l.freeAgents).toContain(id);
+    }
+    expect(undraftedBoard(l).length).toBe(left.length);
+    // A new class next season doesn't retire them (they're free agents now).
+    ensureDraftClass(l, 9090, 2);
+    expect(left.every((id) => l.players[id].retired === undefined)).toBe(true);
+  });
+
+  it('sign to the roster (up to 36) or the practice squad (25 or younger, a free spot): 2 seasons at the minimum', () => {
+    const t = l.teams[0];
+    const board = undraftedBoard(l);
+    const p = board[0];
+    expect(signUndrafted(l, 0, p.id, false)).toBe(true);
+    expect(t.roster).toContain(p.id);
+    expect(p.contract).toEqual({ signed: 2, years: UDFA.years, salary: minSalary(2), bonus: 0, guaranteed: 0 });
+    expect(l.freeAgents).not.toContain(p.id);
+    expect(udfaCheck(l, 0, p.id, false).ok).toBe(false);
+    while (t.roster.length < UDFA.offseasonRoster) t.roster.push(t.roster[0]);
+    expect(udfaCheck(l, 0, board[1].id, false)).toEqual({ ok: false, reason: expect.stringMatching(/FULL/) });
+    t.roster = [...new Set(t.roster)];
+    const young = board.find((x) => x.age <= 25 && x.id !== p.id)!;
+    t.practice = t.practice.slice(0, PRACTICE_MAX - 1);
+    expect(signUndrafted(l, 0, young.id, true)).toBe(true);
+    expect(t.practice).toContain(young.id);
+    expect(young.contract!.salary).toBe(minSalary(2, true));
+    expect(udfaCheck(l, 0, board.find((x) => x.age <= 25 && x.id !== young.id && x.id !== p.id)!.id, true).ok).toBe(false);
+  });
+
+  it('the staff cut plan is exactly what trimming does', () => {
+    const t = l.teams[3];
+    const plan = trimPlan(l, 3, 2);
+    expect(plan.length).toBe(Math.max(0, t.roster.length - 31));
+    expect(trimRoster(l, 3, 2)).toEqual(plan);
   });
 });

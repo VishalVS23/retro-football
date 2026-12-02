@@ -11,7 +11,7 @@
  * (busts and steals). They pick from their board's best few, bent toward positions they need.
  * The user's team picks from the user's board (scouting + combine).
  */
-import { ACTIVE_MAX, PEAK_AGE, ROSTER_TARGET, STARTERS, type Position } from '../players/positions';
+import { ACTIVE_MAX, PEAK_AGE, PRACTICE_MAX, ROSTER_TARGET, STARTERS, type Position } from '../players/positions';
 import { currentAbility, type Player } from '../players/player';
 import { capFor, deadIfCut, minSalary, releasePlayer, type Contract } from '../finance/contracts';
 import { classProspects } from './draftClass';
@@ -66,6 +66,8 @@ export interface DraftState {
   offer?: DraftOffer;
   trades?: DraftTradeRecord[];
   rolled?: number[];
+  /** 7e: the undrafted players have gone to the free-agent pool. */
+  closed?: boolean;
 }
 
 /** Where a player was drafted (kept for his profile). */
@@ -249,6 +251,78 @@ export function simPicks(league: League, stopForUser: boolean, max = Infinity): 
   return out;
 }
 
+export const UDFA = {
+  /** An undrafted free agent's deal: this many seasons at the minimum (active or practice), no bonus. */
+  years: 2,
+  /** Most players on the active roster in the offseason (rookies and undrafted signings join before the cuts). */
+  offseasonRoster: 36,
+  practiceAge: 25,
+};
+
+/**
+ * 7e: once the last pick is made, everyone left in the class becomes a free agent (`Player.undrafted`
+ * = the draft; first season without a team = the draft's season, so a whole season unsigned = he
+ * retires, like any free agent). Returns their ids (nothing if already done).
+ */
+export function closeDraft(league: League): number[] {
+  const d = league.draft;
+  if (!d || d.closed || !draftOver(league)) return [];
+  const left = classProspects(league).map((p) => p.id);
+  for (const id of left) {
+    const p = league.players[id];
+    delete p.prospect;
+    p.undrafted = d.year;
+    p.faSince = d.year;
+  }
+  league.freeAgents = [...(league.freeAgents ?? []).filter((id) => !left.includes(id)), ...left];
+  d.closed = true;
+  return left;
+}
+
+/** 7e: this draft's undrafted players still in the pool, in the user's board order. */
+export function undraftedBoard(league: League): Player[] {
+  const d = league.draft;
+  if (!d) return [];
+  const pool = new Set(league.freeAgents ?? []);
+  const list = [...pool].map((id) => league.players[id]).filter((p) => p?.undrafted === d.year);
+  const mine = draftScout(league)?.board ?? [];
+  const at = new Map(mine.map((id, i) => [id, i]));
+  const scouts = boardOrder(list, (p) => knowFor(league, p));
+  const rank = new Map(scouts.map((p, i) => [p.id, i]));
+  return [...scouts].sort((a, b) => (at.get(a.id) ?? mine.length + rank.get(a.id)!) - (at.get(b.id) ?? mine.length + rank.get(b.id)!));
+}
+
+export type UdfaCheck = { ok: true } | { ok: false; reason: string };
+
+/** Can `teamId` sign him now (active: under the offseason limit; practice: young enough and a free spot)? */
+export function udfaCheck(league: League, teamId: number, playerId: number, practice: boolean): UdfaCheck {
+  const d = league.draft;
+  const p = league.players[playerId];
+  const t = league.teams[teamId];
+  if (!d || !p || p.undrafted !== d.year || !(league.freeAgents ?? []).includes(playerId)) return { ok: false, reason: 'NO LONGER AVAILABLE' };
+  if (practice) {
+    if (p.age > UDFA.practiceAge) return { ok: false, reason: `PRACTICE SQUAD: ${UDFA.practiceAge} OR YOUNGER ONLY` };
+    if (t.practice.length >= PRACTICE_MAX) return { ok: false, reason: `THE PRACTICE SQUAD IS FULL (${PRACTICE_MAX})` };
+    return { ok: true };
+  }
+  if (t.roster.length >= UDFA.offseasonRoster) return { ok: false, reason: `THE ROSTER IS FULL FOR THE OFFSEASON (${UDFA.offseasonRoster})` };
+  return { ok: true };
+}
+
+/** 7e: signs an undrafted free agent: UDFA.years seasons at the minimum (practice minimum on the practice squad), from the draft's season. */
+export function signUndrafted(league: League, teamId: number, playerId: number, practice: boolean): boolean {
+  if (!udfaCheck(league, teamId, playerId, practice).ok) return false;
+  const year = league.draft!.year;
+  const p = league.players[playerId];
+  p.contract = { signed: year, years: UDFA.years, salary: minSalary(year, practice), bonus: 0, guaranteed: 0 };
+  delete p.faSince;
+  league.freeAgents = (league.freeAgents ?? []).filter((id) => id !== playerId);
+  const t = league.teams[teamId];
+  if (practice) t.practice = [...t.practice, playerId];
+  else t.roster = [...t.roster, playerId];
+  return true;
+}
+
 /** How much a team wants to keep a player (trimming): rating, youth, and the dead money a cut would leave. */
 function keepScore(p: Player, year: number): number {
   const dead = p.contract ? deadIfCut(p.contract, year) : 0;
@@ -261,16 +335,23 @@ function keepScore(p: Player, year: number): number {
  * the players it least wants to keep go, never taking a position below its starters. Returns who was released.
  */
 export function trimRoster(league: League, teamId: number, year: number, max = ACTIVE_MAX): number[] {
-  const t = league.teams[teamId];
+  const cut = trimPlan(league, teamId, year, max);
+  for (const id of cut) releasePlayer(league, teamId, id, year);
+  return cut;
+}
+
+/** 7e: who trimRoster would cut (the staff's suggestion on the final cuts screen), without cutting anyone. */
+export function trimPlan(league: League, teamId: number, year: number, max = ACTIVE_MAX): number[] {
+  const roster = [...league.teams[teamId].roster];
   const cut: number[] = [];
-  while (t.roster.length > max) {
-    const count = (pos: Position) => t.roster.filter((id) => league.players[id].position === pos).length;
-    const pick = t.roster
+  while (roster.length > max) {
+    const count = (pos: Position) => roster.filter((id) => league.players[id].position === pos).length;
+    const pick = roster
       .map((id) => league.players[id])
       .filter((p) => count(p.position) > STARTERS[p.position])
       .sort((a, b) => keepScore(a, year) - keepScore(b, year) || a.id - b.id)[0];
     if (!pick) break;
-    releasePlayer(league, teamId, pick.id, year);
+    roster.splice(roster.indexOf(pick.id), 1);
     cut.push(pick.id);
   }
   return cut;

@@ -966,3 +966,32 @@
   border: 2px solid #7fe7ff;
   border-radius: 3px;
 }
+
+/* 7e: undrafted signings and final cuts */
+.ss-dpick:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.ss-dpick.red {
+  color: #fff;
+  background: #d9443b;
+}
+.ss-cut {
+  grid-template-columns: 22px minmax(0, 1fr) 46px 64px 62px 46px;
+}
+.ss-cut.staff {
+  border-color: #ff9f43;
+}
+.ss-cuttag {
+  font-size: 7px;
+  line-height: 1.4;
+  color: #ff9f43;
+}
+@media (max-width: 720px) {
+  .ss-cut {
+    grid-template-columns: 20px minmax(0, 1fr) 0 58px 58px 42px;
+  }
+  .ss-cut .ss-fastars {
+    display: none;
+  }
+}

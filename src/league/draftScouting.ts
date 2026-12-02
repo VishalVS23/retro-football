@@ -65,13 +65,13 @@ export function draftScout(league: League): DraftScout | null {
 /** How well the user's scouts know a prospect (0-100). */
 export function knowledgeOf(league: League, p: Player): number {
   const s = league.draftScout;
-  const k = s && s.year === p.prospect ? s.knowledge[p.id] : undefined;
+  const k = s && s.year === (p.prospect ?? p.undrafted) ? s.knowledge[p.id] : undefined;
   return Math.max(SCOUT.basicKnowledge, k ?? SCOUT.basicKnowledge);
 }
 
 /** 7c: everything the user knows about him: scouting, plus his combine / pro day numbers. */
 export function knowFor(league: League, p: Player): Know {
-  const r = league.draftClass?.year === p.prospect ? league.draftClass?.combine?.[p.id] : undefined;
+  const r = league.draftClass?.year === (p.prospect ?? p.undrafted) ? league.draftClass?.combine?.[p.id] : undefined;
   const base = knowledgeOf(league, p);
   return r ? { base, attrs: combineKnow(r) } : base;
 }
