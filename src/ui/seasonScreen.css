@@ -823,3 +823,137 @@
     display: none;
   }
 }
+
+/* 7d-2: draft day */
+.ss-dclock {
+  margin: 6px 0 4px;
+  padding: 6px 8px;
+  font-size: 10px;
+  color: var(--ss-gold);
+  background: var(--ss-card);
+  border: 2px solid var(--ss-navy);
+  border-radius: 3px;
+}
+.ss-dclock.mine {
+  color: #0d1b2a;
+  background: #ffd166;
+  border-color: #ffd166;
+}
+.ss-dneeds,
+.ss-dpicks {
+  color: #7fe7ff;
+}
+.ss-dlast {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 2px 0 4px;
+  font-size: 7px;
+  line-height: 1.6;
+  color: var(--ss-dim);
+}
+.ss-dr {
+  display: grid;
+  grid-template-columns: 22px 22px minmax(0, 1fr) 46px 34px 30px 30px auto;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  font-size: 8px;
+  background: var(--ss-card);
+  border: 2px solid var(--ss-navy);
+  border-radius: 3px;
+}
+.ss-dr.focus {
+  border-color: var(--ss-gold);
+}
+.ss-drname {
+  min-width: 0;
+  padding: 0;
+  font: inherit;
+  font-size: 9px;
+  text-align: left;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ss-drname small {
+  display: block;
+  margin-top: 2px;
+  line-height: 1.6;
+  font-size: 7px;
+  color: var(--ss-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ss-dmove,
+.ss-dpick {
+  padding: 4px 3px;
+  font: inherit;
+  font-size: 7px;
+  color: #fff;
+  background: #2a3a5c;
+  border: 2px solid var(--ss-navy);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.ss-dmove:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.ss-dpick {
+  padding: 4px 6px;
+  color: #0d1b2a;
+  background: #2fbf5a;
+}
+.ss-dres {
+  display: grid;
+  grid-template-columns: 26px 64px 22px minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 4px 6px;
+  font: inherit;
+  font-size: 8px;
+  text-align: left;
+  color: inherit;
+  background: var(--ss-card);
+  border: 2px solid var(--ss-navy);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.ss-dres.mine {
+  border-color: var(--ss-gold);
+}
+.ss-dres small,
+.ss-dteam small {
+  display: block;
+  margin-top: 2px;
+  font-size: 7px;
+  color: var(--ss-dim);
+}
+.ss-dteam {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ss-dselect {
+  font: inherit;
+  font-size: 8px;
+  padding: 3px;
+  color: #fff;
+  background: var(--ss-card);
+  border: 2px solid var(--ss-navy);
+}
+@media (max-width: 720px) {
+  .ss-dr {
+    grid-template-columns: 18px 20px minmax(0, 1fr) 22px 30px 28px 28px auto;
+    gap: 4px;
+  }
+  .ss-dr .ss-prst {
+    display: none;
+  }
+}

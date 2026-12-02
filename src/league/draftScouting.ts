@@ -47,6 +47,8 @@ export interface DraftScout {
   position: Position | null;
   /** 7c: prospects interviewed (this class). */
   interviews?: number[];
+  /** 7d: the user's own board order (prospect ids; missing ones follow in the scouts' order). */
+  board?: number[];
 }
 
 /** The user's scouting for the current class (made, or started again for a new class; assignments carry over). */
@@ -311,5 +313,6 @@ export function sanitizeDraftScout(raw: unknown, playerCount: number): DraftScou
   const position = POSITIONS.includes(s.position as Position) ? (s.position as Position) : null;
   const out: DraftScout = { year: s.year!, knowledge, focus: s.focus.filter(okId).slice(0, SCOUTING.focusMax), region, position };
   if (Array.isArray(s.interviews)) out.interviews = s.interviews.filter(okId).slice(0, SCOUTING.interviews);
+  if (Array.isArray(s.board)) out.board = s.board.filter(okId);
   return out;
 }

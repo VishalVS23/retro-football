@@ -197,8 +197,8 @@ import { canRelease, capFor, capHit, capSheet, yearsLeft, ensureContracts, fillR
 import { askFor, bidRoom, FA, teamPlans, inSeasonCheck, inSeasonOpen, inSeasonPrice, PLAN_WORDS, signInSeason, finishFreeAgency, interest, isOver as faOver, nextDay, openFreeAgency, placeBid, roleOn, withdrawBid, type FaContext, type FaEvent } from '../finance/freeAgency';
 import { GRADE_SHORT } from '../finance/negotiation';
 import { ATTR_SHORT, CARD_ATTRS, keyAttributes, stars as ratingStars } from '../players/display';
-import { classOutlook, classProspects, ensureDraftClass } from '../league/draftClass';
-import { SCOUT, attrRange, boardOrder, knowledgeWords, projectedRound, ratingEstimate, roundText, starEstimate } from '../league/prospects';
+import { classOutlook, ensureDraftClass } from '../league/draftClass';
+import { SCOUT, attrRange, knowledgeWords, projectedRound, ratingEstimate, roundText, starEstimate } from '../league/prospects';
 import { COLLEGE_CONFERENCES, collegeText } from '../league/colleges';
 import {
   SCOUTING,
@@ -221,11 +221,12 @@ import {
 } from '../league/draftScouting';
 import { DRILLS, DRILL_NAMES, drillText, holdCombine, type CombineSummary } from '../league/combine';
 import { mockDraft } from '../league/mockDraft';
-import { simPicks, startDraft, trimRoster } from '../league/draft';
+import { boardIsMine, draftOver, makePick, myPicks, onClock, resetBoard, simPicks, startDraft, swapOnBoard, trimRoster, userBoard } from '../league/draft';
+import { seasonReview, topNeeds } from '../league/review';
 import { PERSONALITY_TEXT } from '../players/personality';
 import { scoutNews } from '../story/news';
 import { closeProspectCard, openProspectCard, type ProspectCardData } from '../ui/prospectCard';
-import type { ProspectRow, ProspectsScreen } from '../ui/seasonScreen';
+import type { DraftScreen, ProspectRow, ProspectsScreen } from '../ui/seasonScreen';
 import { ATTRIBUTE_NAMES, PHYSICAL, type AttributeKey } from '../players/attributes';
 import { ACTIVE_MAX, POSITIONS, POSITION_NAMES, type Position } from '../players/positions';
 import { isManual, moveInDepth, resetDepth } from '../league/depth';
@@ -394,6 +395,10 @@ export class FieldScene extends Phaser.Scene {
   private otOursDone = false;
   /** Autosave between plays. Off until the save has loaded and any CONTINUE choice is made. */
   private autosave = false;
+  /** 7d-2: your picks the game made for you (auto-pick / sim), for the draft message. */
+  private autoPicks = new Set<number>();
+  /** 7d-2: where a prospect card was opened from (its buttons reopen that view). */
+  private prospectFrom: 'prospects' | 'draft' = 'prospects';
   /** The league (teams and players), once the save has loaded. */
   private league: League | null = null;
   /** The team we're playing this game. */
@@ -3064,7 +3069,7 @@ export class FieldScene extends Phaser.Scene {
     finishFreeAgency(l, this.saveSeed, ctx);
     // 7d: the draft (picks still to be made are made now: yours from the top of your board).
     const draftStart = startDraft(l, prev);
-    const auto = draftStart ? simPicks(l, false).filter((m) => m.team === me).map((m) => m.player) : [];
+    if (draftStart) for (const m of simPicks(l, false)) if (m.team === me) this.autoPicks.add(m.player);
     const done = startContractYear(l, this.saveSeed, year, {
       askFor: (p, teamId) => ask(p, teamId).perYear,
       userTeamId: me,
@@ -3073,7 +3078,12 @@ export class FieldScene extends Phaser.Scene {
     });
     // 7d: rookies can push a roster past 31: everyone cuts back before the season.
     const cuts = l.teams.map((t) => trimRoster(l, t.id, year));
-    if (draftStart) this.draftNews(year, auto, cuts[me]);
+    if (draftStart) this.draftNews(prev.year, prev.week);
+    if (cuts[me].length)
+      this.news = leagueNews(this.news, year, 0, `ROSTER CUTS: ${cuts[me].length} PLAYER${cuts[me].length === 1 ? '' : 'S'} RELEASED`, [
+        `Rookies took you past the 31-man limit, so these players were released to get back to 31 (the ones your staff wanted least: lowest rated, counting the dead money a cut leaves): ${cuts[me].map((id) => `{p:${id}} (${l.players[id].position})`).join(', ')}.`,
+        'Next season you can release players yourself before the season starts (TEAM > a player > CONTRACT).',
+      ], true);
     const signed = fillRosters(l, this.saveSeed, year, me);
     // 6c-3a: practice squads: AI teams keep their young prospects, everyone fills empty spots.
     const practice = practiceYear(l, this.saveSeed, year, me);
@@ -3096,11 +3106,15 @@ export class FieldScene extends Phaser.Scene {
     });
   }
 
-  /** 7d: the draft's inbox message: your class, the first round, anyone cut to get back to 31. */
-  private draftNews(year: number, auto: number[], cut: number[]) {
+  /** 7d: the draft's inbox message (once a draft): your class and the first round. */
+  private draftNews(year: number, week: number) {
     const l = this.league!;
     const d = l.draft;
-    if (!d) return;
+    if (!d || !draftOver(l)) return;
+    const flag = `draft:${d.year}`;
+    if (this.news.flags.includes(flag)) return;
+    this.news = { ...this.news, flags: [...this.news.flags, flag] };
+    const auto = [...this.autoPicks];
     const me = l.userTeamId!;
     const line = (m: { pick: number; round: number; player: number; team: number; from: number }) => {
       const p = l.players[m.player];
@@ -3111,12 +3125,11 @@ export class FieldScene extends Phaser.Scene {
     const body: string[] = [];
     if (mine.length) {
       body.push('YOUR CLASS:');
-      for (const m of mine) body.push(`Round ${m.round}, pick ${m.pick}: {p:${m.player}}, ${l.players[m.player].position}, ${collegeText(l.players[m.player].college).school}${auto.includes(m.player) ? ' (top of your board)' : ''}.`);
-      body.push('Rookies sign 4-season deals on a fixed scale by pick number.');
+      for (const m of mine) body.push(`Round ${m.round}, pick ${m.pick}: {p:${m.player}}, ${l.players[m.player].position}, ${collegeText(l.players[m.player].college).school}${auto.includes(m.player) ? ' (auto-pick: top of your board)' : ''}.`);
+      body.push('Rookies sign 4-season deals on a fixed scale by pick number. Rosters can be over 31 until the season starts; then everyone cuts back to 31.');
     } else body.push('You had no picks in this draft.');
-    if (cut.length) body.push(`CUT TO GET BACK TO 31 PLAYERS: ${cut.map((id) => `{p:${id}} (${l.players[id].position})`).join(', ')}.`);
-    body.push('FIRST ROUND:', ...d.made.filter((m) => m.round === 1).map(line));
-    this.news = leagueNews(this.news, year, 0, mine.length ? `THE DRAFT: YOU TAKE ${l.players[mine[0].player].lastName.toUpperCase()} AT ${mine[0].pick}` : 'THE DRAFT', body, true);
+    body.push('Every pick is on the DRAFT screen (RESULTS) until the season starts.', 'FIRST ROUND:', ...d.made.filter((m) => m.round === 1).map(line));
+    this.news = leagueNews(this.news, year, week, mine.length ? `THE DRAFT: YOU TAKE ${l.players[mine[0].player].lastName.toUpperCase()} AT ${mine[0].pick}` : 'THE DRAFT', body, true);
   }
 
   /** 4c: one player's season, game log and past seasons (for the profile's STATS tab). */
@@ -3229,7 +3242,7 @@ export class FieldScene extends Phaser.Scene {
    * 4a: the season screen (the season's home): this week's game, standings, schedule. Closes
    * whatever was open; the field underneath waits. `resultsWeek` = show that week's scores.
    */
-  private openSeason(resultsWeek?: number, startView?: 'fa' | 'inbox' | 'prospects', startNews?: number) {
+  private openSeason(resultsWeek?: number, startView?: 'fa' | 'inbox' | 'prospects' | 'draft', startNews?: number) {
     const l = this.league;
     const s = this.season;
     if (!l || l.userTeamId === null || !s) return;
@@ -3352,6 +3365,8 @@ export class FieldScene extends Phaser.Scene {
       pastSeasons: this.leagueStats.seasons ?? [],
       // 7a: the draft class.
       ...(this.prospectsScreen() && { prospects: this.prospectsScreen() }),
+      // 7d-2: draft day (after free agency, until the season starts).
+      ...(this.draftScreen() && { draft: this.draftScreen() }),
       stats: () => this.seasonStats(),
       onPlayer: (id) => {
         // 7b: a draft prospect (named in a scouting message) opens his prospect card.
@@ -3798,6 +3813,115 @@ export class FieldScene extends Phaser.Scene {
   }
 
   /** 6c-2: free agency on the season screen (the season is over). */
+  /** 7d-2: the user's picks as text: "YOUR PICKS (PROJECTED): R1 #14 · R2 #46 (FROM BAL)" (only the ones left once the draft starts). */
+  private picksText(projected: boolean): string {
+    const l = this.league;
+    const s = this.season;
+    if (!l || !s || l.userTeamId === null) return '';
+    const left = myPicks(l, s, l.userTeamId).filter((k) => k.player === undefined);
+    const live = !!l.draft && l.draft.year === l.draftClass?.year;
+    const list = left.map((k) => `R${k.round} #${k.pick}${k.from !== l.userTeamId ? ` (FROM ${l.teams[k.from].abbr})` : ''}`).join(' · ');
+    if (!left.length) return live ? 'YOU HAVE NO PICKS LEFT' : 'YOU HAVE NO PICKS IN THIS DRAFT (TRADED AWAY)';
+    return `YOUR PICKS${live ? ' LEFT' : projected && !seasonDone(s) ? ' (PROJECTED FROM THE STANDINGS)' : ''}: ${list}`;
+  }
+
+  /** 7d-2: the draft view: from the end of free agency until the next season starts. */
+  private draftScreen(): DraftScreen | undefined {
+    const l = this.league;
+    const s = this.season;
+    if (!l || !s || l.userTeamId === null || !seasonDone(s) || !l.draftClass) return undefined;
+    const fa = l.fa?.year === s.year ? l.fa : null;
+    if (!fa || !faOver(fa)) return undefined;
+    const d = startDraft(l, s);
+    if (!d) return undefined;
+    const me = l.userTeamId;
+    const c = onClock(l);
+    const ab = (id: number) => l.teams[id].abbr;
+    const next = myPicks(l, s, me).find((k) => k.player === undefined);
+    const needs = topNeeds(l, me);
+    const pros = this.prospectsScreen();
+    const after = () => {
+      void setLeague(l);
+      if (draftOver(l)) {
+        this.draftNews(s.year, s.week);
+        void setNews(this.news);
+      }
+      this.openSeason(undefined, 'draft');
+    };
+    return {
+      title: `SEASON ${d.year} DRAFT`,
+      over: draftOver(l),
+      clock: !c ? `THE DRAFT IS OVER: ${d.made.length} PICKS` : `PICK ${c.pick} · ROUND ${c.round} · ${c.owner === me ? "YOU'RE ON THE CLOCK" : `${ab(c.owner)} ON THE CLOCK`}${c.owner !== c.from ? ` (FROM ${ab(c.from)})` : ''}`,
+      mine: c?.owner === me,
+      next: next ? `YOUR NEXT PICK: #${next.pick} (ROUND ${next.round})` : 'NO PICKS LEFT',
+      picks: this.picksText(false),
+      needs: needs.length ? `ASSISTANT GM: OUR BIGGEST NEEDS ARE ${needs.join(', ')}` : 'ASSISTANT GM: NO BIG HOLES. TAKE THE BEST PLAYER LEFT.',
+      custom: boardIsMine(l),
+      board: () => pros?.rows() ?? [],
+      results: () =>
+        d.made.map((m) => {
+          const p = l.players[m.player];
+          return {
+            pick: m.pick,
+            round: m.round,
+            teamId: m.team,
+            from: m.team !== m.from ? m.from : null,
+            playerId: p.id,
+            name: `${p.firstName[0]}. ${p.lastName}`.toUpperCase(),
+            pos: p.position,
+            school: collegeText(p.college).school,
+            mine: m.team === me,
+          };
+        }),
+      onPick: (id) => {
+        if (onClock(l)?.owner === me && makePick(l, id)) after();
+      },
+      onAuto: () => {
+        const top = userBoard(l)[0];
+        if (top && onClock(l)?.owner === me && makePick(l, top.id)) {
+          this.autoPicks.add(top.id);
+          after();
+        }
+      },
+      onSimToMine: () => {
+        simPicks(l, true);
+        after();
+      },
+      onNext: () => {
+        simPicks(l, true, 1);
+        after();
+      },
+      onSimEnd: () => {
+        for (const m of simPicks(l, false)) if (m.team === me) this.autoPicks.add(m.player);
+        after();
+      },
+      onMove: (id, other) => {
+        if (swapOnBoard(l, id, other)) {
+          void setLeague(l);
+          this.openSeason(undefined, 'draft');
+        }
+      },
+      onReset: () => {
+        resetBoard(l);
+        void setLeague(l);
+        this.openSeason(undefined, 'draft');
+      },
+      onProspect: (id) => this.openProspect(id, 'draft'),
+      onPlayer: (id) => {
+        const team = l.teams.find((t) => t.roster.includes(id) || t.practice.includes(id));
+        if (team) this.openTeamOf(team.id, id, true, undefined, () => this.openSeason(undefined, 'draft'));
+      },
+    };
+  }
+
+  /** 7d: the assistant GM's review of the season (with the combine, right after the championship). */
+  private reviewNews(year: number, week: number) {
+    const l = this.league;
+    if (!l || l.userTeamId === null) return;
+    const r = seasonReview(l, l.userTeamId, teamTotals(this.leagueStats.boxes, l.teams.length), year);
+    this.news = scoutNews(this.news, year, week, r.title, r.body);
+  }
+
   private faScreen(): FaScreen {
     const l = this.league!;
     const s = this.season!;
@@ -3881,7 +4005,7 @@ export class FieldScene extends Phaser.Scene {
   /** 7a: the draft class as the user's scouts see it: their board, best first. */
   private prospectBoard(): Player[] {
     const l = this.league;
-    return l ? boardOrder(classProspects(l), (p) => knowFor(l, p)) : [];
+    return l ? userBoard(l) : [];
   }
 
   /** 7a: the PROSPECTS view on the season screen. */
@@ -3897,6 +4021,7 @@ export class FieldScene extends Phaser.Scene {
     return {
       title: `SEASON ${cls.year} DRAFT`,
       outlook: `${outlook}. DRAFTED AFTER SEASON ${cls.year - 1}.`,
+      picks: this.picksText(true),
       rows: () =>
         (rows ??= this.prospectBoard().map((p, i) => {
           const k = knowFor(this.league!, p);
@@ -3954,12 +4079,13 @@ export class FieldScene extends Phaser.Scene {
   /** 7b: an assignment changed: save, and redraw the prospects view. */
   private afterScoutChange(reopen?: number) {
     void setLeague(this.league!);
-    this.openSeason(undefined, 'prospects');
-    if (reopen !== undefined) this.openProspect(reopen);
+    this.openSeason(undefined, this.prospectFrom);
+    if (reopen !== undefined) this.openProspect(reopen, this.prospectFrom);
   }
 
   /** 7a: one prospect's card (on top of the season screen). */
-  private openProspect(id: number) {
+  private openProspect(id: number, from: 'prospects' | 'draft' = 'prospects') {
+    this.prospectFrom = from;
     const l = this.league;
     const p = l?.players[id];
     if (!l || !p || p.prospect === undefined) return;
@@ -4405,7 +4531,10 @@ export class FieldScene extends Phaser.Scene {
       this.scoutTheWeek(s.year, week);
       // 7c: mock drafts after weeks 9 and 18; the combine (and the last mock) once the championship is played.
       if (week === 9 || week === 18) this.mockNews(s.year, week, week === 9 ? 1 : 2);
-      if (seasonDone(next) && !seasonDone(s)) this.runCombine(s.year, week);
+      if (seasonDone(next) && !seasonDone(s)) {
+        this.runCombine(s.year, week);
+        this.reviewNews(s.year, week);
+      }
       // 6b-2: offers sent during the week get their answers.
       this.answerPendingOffers(week);
       // 6b-3: the season just ended: players with a big season and a cheap deal ask for a new one.

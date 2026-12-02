@@ -82,7 +82,9 @@ export interface SeasonScreenOptions {
   /** 7a: the draft class as your scouts see it. */
   prospects?: ProspectsScreen;
   /** Open on this view (e.g. back to the free agents after an offer, or a message in the inbox). */
-  startView?: 'fa' | 'inbox' | 'prospects';
+  startView?: 'fa' | 'inbox' | 'prospects' | 'draft';
+  /** 7d-2: draft day (from the end of free agency until the next season starts). */
+  draft?: DraftScreen;
   /** With startView 'inbox': this message open. */
   startNews?: number;
 }
@@ -160,6 +162,8 @@ export interface ProspectsScreen {
   title: string;
   /** e.g. "AN AVERAGE CLASS · DEEP AT RB · THIN AT CB". */
   outlook: string;
+  /** 7d-2: e.g. "YOUR PICKS (PROJECTED): R1 #14 · R2 #46". */
+  picks?: string;
   rows: () => ProspectRow[];
   onPlayer: (id: number) => void;
   /** 7b: your scouts' assignments. */
@@ -173,6 +177,53 @@ export interface ProspectsScreen {
     onPosition: (pos: string | null) => void;
   };
 }
+/** 7d-2: one pick in the draft results. */
+export interface DraftPickRow {
+  pick: number;
+  round: number;
+  teamId: number;
+  /** The team the pick came from, if it was traded. */
+  from: number | null;
+  playerId: number;
+  name: string;
+  pos: string;
+  school: string;
+  mine: boolean;
+}
+/** 7d-2: draft day. */
+export interface DraftScreen {
+  /** e.g. "SEASON 2 DRAFT". */
+  title: string;
+  over: boolean;
+  /** e.g. "PICK 28 · ROUND 1 · CHI ON THE CLOCK". */
+  clock: string;
+  /** You're on the clock. */
+  mine: boolean;
+  /** e.g. "YOUR NEXT PICK: #46 (ROUND 2)". */
+  next: string;
+  /** e.g. "YOUR PICKS: R1 #28 · R2 #60 · R3 #92 · R4 #124". */
+  picks: string;
+  /** The assistant GM's needs line. */
+  needs: string;
+  /** The board is in your own order (else your scouts'). */
+  custom: boolean;
+  board: () => ProspectRow[];
+  results: () => DraftPickRow[];
+  onPick: (id: number) => void;
+  onAuto: () => void;
+  onSimToMine: () => void;
+  onNext: () => void;
+  onSimEnd: () => void;
+  onMove: (id: number, other: number) => void;
+  onReset: () => void;
+  onProspect: (id: number) => void;
+  onPlayer: (id: number) => void;
+}
+/** 7d-2: the draft view's tab and filters (kept while the screen reopens). */
+let dTab: 'board' | 'results' = 'board';
+let dPos = 'ALL';
+let dTeam = -1;
+
 /** 7a: the prospects view's filter (kept while the screen reopens). */
 let prPos = 'ALL';
 const PR_POS = ['ALL', 'FOCUS', 'QB', 'RB', 'WR', 'TE', 'OL', 'DL', 'LB', 'CB', 'S', 'K/P'];
@@ -200,7 +251,7 @@ export interface SeasonStatsData {
   teams: TeamTotals[];
 }
 
-type View = 'season' | 'inbox' | 'standings' | 'schedule' | 'stats' | 'playoffs' | 'fa' | 'prospects';
+type View = 'season' | 'inbox' | 'standings' | 'schedule' | 'stats' | 'playoffs' | 'fa' | 'prospects' | 'draft';
 type TeamSort = 'pf' | 'pa' | 'yds' | 'alw' | 'to' | 'sck';
 function per(total: number, games: number) {
   return games ? total / games : 0;
@@ -237,7 +288,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
   closeSeasonScreen();
   const faOpen = o.fa?.phase === 'open' || o.fa?.phase === 'season';
   let view: View =
-    o.startView === 'inbox' && o.news ? 'inbox' : o.startView === 'fa' && faOpen ? 'fa' : o.startView === 'prospects' && o.prospects ? 'prospects' : 'season';
+    o.startView === 'inbox' && o.news ? 'inbox' : o.startView === 'fa' && faOpen ? 'fa' : o.startView === 'prospects' && o.prospects ? 'prospects' : o.startView === 'draft' && o.draft ? 'draft' : 'season';
   let conf = o.teams[o.userTeamId].conference;
   let weekDetail: number | null = null;
   let busy = false;
@@ -296,6 +347,15 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
             <div class="ss-btns"><button type="button" class="ss-btn sim" data-view="fa">FREE AGENTS</button><button type="button" class="ss-btn go" data-act="nextday">${last ? 'FINISH FREE AGENCY' : 'NEXT DAY'} &gt;</button></div>
           </div>`;
     }
+    if (fa?.phase === 'over' && o.draft && !o.draft.over)
+      return `
+          <div class="ss-note">FREE AGENCY IS OVER (SIGNED WITH YOU: ${fa.signed}). NEXT: THE DRAFT.</div>
+          <div class="ss-note">${esc(o.draft.picks)}</div>
+          <div class="ss-btns"><button type="button" class="ss-btn go" data-act="draft">GO TO THE DRAFT &gt;</button></div>`;
+    if (fa?.phase === 'over' && o.draft)
+      return `
+          <div class="ss-note">THE DRAFT IS DONE. TEAMS CUT BACK TO 31 PLAYERS AND FILL ANY GAPS WHEN THE SEASON STARTS.</div>
+          <div class="ss-btns"><button type="button" class="ss-btn sim" data-act="draft">DRAFT RESULTS</button><button type="button" class="ss-btn go" data-act="next">START NEXT SEASON &gt;</button></div>`;
     if (fa?.phase === 'over')
       return `
           <div class="ss-note">FREE AGENCY IS OVER (SIGNED WITH YOU: ${fa.signed}). TEAMS FILL ANY GAPS WHEN THE SEASON STARTS.</div>
@@ -370,11 +430,75 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
     return `
       <div class="ss-head"><div class="ss-title">DRAFT PROSPECTS · ${esc(pr.title)}</div></div>
       <div class="ss-note">${esc(pr.outlook)}</div>
+      ${pr.picks ? `<div class="ss-note ss-dpicks">${esc(pr.picks)}</div>` : ''}
       <div class="ss-prscout"><span>YOUR SCOUTS: ${esc(sc.summary)}</span><button type="button" class="ss-chip${prAssign ? ' on' : ''}" data-act="scouts">${prAssign ? 'DONE' : 'ASSIGN SCOUTS'}</button></div>
       ${assign}
       <div class="ss-cats">${PR_POS.map((p) => `<button type="button" class="ss-chip${prPos === p ? ' on' : ''}" data-prpos="${p}">${p}</button>`).join('')}</div>
       <div class="ss-note">RATINGS ARE RANGES: WHAT YOUR SCOUTS KNOW, NOT THE TRUTH. THE BOARD AND ROUNDS ARE THEIR GUESS. TAP A PLAYER FOR HIS FULL REPORT.</div>
       <div class="ss-falist">${rowsHtml || '<div class="ss-note">NOBODY HERE.</div>'}</div>${more}`;
+  };
+
+  /** 7d-2: draft day: who's on the clock, your board (reorder, draft), and every pick so far. */
+  const draftView = () => {
+    const d = o.draft!;
+    const tab = d.over ? 'results' : dTab;
+    const btns = d.over
+      ? '<button type="button" class="ss-btn go" data-act="next">START NEXT SEASON &gt;</button>'
+      : d.mine
+        ? '<button type="button" class="ss-btn go" data-act="dauto">AUTO-PICK &gt;</button><button type="button" class="ss-btn sim" data-act="dend">SIM TO THE END</button>'
+        : '<button type="button" class="ss-btn go" data-act="dmine">SIM TO MY PICK &gt;</button><button type="button" class="ss-btn sim" data-act="dnext">NEXT PICK</button><button type="button" class="ss-btn sim" data-act="dend">SIM TO THE END</button>';
+    const all = d.results();
+    const lastPicks = d.over ? '' : all.slice(-4).reverse().map((r) => `<span>${r.pick}. ${esc(t(r.teamId).abbr)}: ${esc(r.pos)} ${esc(r.name)}</span>`).join('');
+    let body: string;
+    if (tab === 'board') {
+      const list = d.board().filter((r) => dPos === 'ALL' || (dPos === 'FOCUS' ? r.focus : dPos === 'K/P' ? r.pos === 'K' || r.pos === 'P' : r.pos === dPos));
+      const shown = list.slice(0, FA_SHOW);
+      const rowsHtml = shown
+        .map(
+          (r, i) => `<div class="ss-dr${r.focus ? ' focus' : ''}">
+          <span class="ss-rank">${r.rank}</span>
+          <span class="ss-lpos">${esc(r.pos)}</span>
+          <button type="button" class="ss-drname" data-dprospect="${r.id}">${r.focus ? '<b class="ss-prstar">*</b> ' : ''}${esc(r.name)}<small>${r.age} · ${esc(r.school.toUpperCase())} · <span class="${r.known > 15 ? 'ss-prknown' : ''}">${r.known}%</span></small></button>
+          <span class="ss-fastars">${r.grade ? `<span class="ss-prgrade g-${r.grade}">${r.grade}</span>` : `<span class="ss-prst">${starText(r.stars)}</span>`}</span>
+          <span class="ss-prround">${esc(r.round)}</span>
+          <button type="button" class="ss-dmove" data-dmove="${r.id}" data-other="${shown[i - 1]?.id ?? ''}"${i ? '' : ' disabled'}>UP</button>
+          <button type="button" class="ss-dmove" data-dmove="${r.id}" data-other="${shown[i + 1]?.id ?? ''}"${i < shown.length - 1 ? '' : ' disabled'}>DN</button>
+          ${d.mine ? `<button type="button" class="ss-dpick" data-dpick="${r.id}">DRAFT</button>` : ''}
+        </div>`,
+        )
+        .join('');
+      body = `
+        <div class="ss-prscout"><span>YOUR BOARD: ${d.custom ? 'YOUR OWN ORDER' : "YOUR SCOUTS' ORDER"}. UP / DN MOVE A PLAYER; AUTO-PICKS TAKE THE TOP.</span>${d.custom ? '<button type="button" class="ss-chip" data-act="dreset">RESET TO SCOUTS</button>' : ''}</div>
+        <div class="ss-cats">${PR_POS.map((p) => `<button type="button" class="ss-chip${dPos === p ? ' on' : ''}" data-dpos="${p}">${p}</button>`).join('')}</div>
+        <div class="ss-falist">${rowsHtml || '<div class="ss-note">NOBODY LEFT HERE.</div>'}</div>
+        ${list.length > FA_SHOW ? `<div class="ss-note">THE TOP ${FA_SHOW} OF ${list.length} SHOWN. PICK A POSITION TO SEE MORE.</div>` : ''}`;
+    } else {
+      const list = all.filter((r) => dTeam < 0 || r.teamId === dTeam);
+      const rowsHtml = list
+        .map(
+          (r) => `<button type="button" class="ss-dres${r.mine ? ' mine' : ''}" data-dplayer="${r.playerId}">
+          <span class="ss-rank">${r.pick}</span>
+          <span class="ss-dteam">${logo(r.teamId, 16)}<span>${esc(t(r.teamId).abbr)}${r.from !== null ? `<small>FROM ${esc(t(r.from).abbr)}</small>` : ''}</span></span>
+          <span class="ss-lpos">${esc(r.pos)}</span>
+          <span class="ss-faname">${esc(r.name)}<small>${esc(r.school.toUpperCase())}</small></span>
+          <span class="ss-prround">R${r.round}</span>
+        </button>`,
+        )
+        .join('');
+      const opts = [`<option value="-1"${dTeam < 0 ? ' selected' : ''}>ALL TEAMS</option>`, ...o.teams.map((x, i) => `<option value="${i}"${dTeam === i ? ' selected' : ''}>${esc(x.abbr)}${i === me ? ' (YOU)' : ''}</option>`)].join('');
+      body = `
+        <div class="ss-prscout"><span>EVERY PICK SO FAR. TAP A PLAYER FOR HIS PROFILE.</span><select class="ss-dselect" data-dteam>${opts}</select></div>
+        <div class="ss-falist">${rowsHtml || '<div class="ss-note">NO PICKS YET.</div>'}</div>`;
+    }
+    return `
+      <div class="ss-head"><div class="ss-title">DRAFT DAY · ${esc(d.title)}</div></div>
+      <div class="ss-dclock${d.mine ? ' mine' : ''}">${esc(d.clock)}</div>
+      <div class="ss-note">${esc(d.picks)}</div>
+      ${d.needs ? `<div class="ss-note ss-dneeds">${esc(d.needs)}</div>` : ''}
+      ${lastPicks ? `<div class="ss-dlast">LAST PICKS: ${lastPicks}</div>` : ''}
+      <div class="ss-btns">${btns}</div>
+      ${d.over ? '' : `<div class="ss-cats">${(['board', 'results'] as const).map((x) => `<button type="button" class="ss-chip${tab === x ? ' on' : ''}" data-dtab="${x}">${x === 'board' ? 'YOUR BOARD' : 'RESULTS'}</button>`).join('')}</div>`}
+      ${body}`;
   };
 
   const seasonView = () => {
@@ -695,6 +819,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
         ${faOpen ? '<button type="button" class="ss-nav" data-view="fa">FREE AGENTS</button>' : ''}
         ${o.onTrades ? '<button type="button" class="ss-nav" data-act="trades">TRADES</button>' : ''}
         ${o.prospects ? '<button type="button" class="ss-nav" data-view="prospects">PROSPECTS</button>' : ''}
+        ${o.draft ? '<button type="button" class="ss-nav" data-view="draft">DRAFT</button>' : ''}
         <button type="button" class="ss-nav" data-act="team">TEAM</button>
       </nav>
       <main class="ss-main"></main>
@@ -708,7 +833,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
       badge.textContent = n ? String(n) : '';
       badge.hidden = !n;
     }
-    main.innerHTML = view === 'inbox' ? inboxView() : view === 'season' ? seasonView() : view === 'standings' ? standingsView() : view === 'stats' ? statsView() : view === 'playoffs' ? playoffsView() : view === 'fa' ? faView() : view === 'prospects' ? prospectsView() : scheduleView();
+    main.innerHTML = view === 'inbox' ? inboxView() : view === 'season' ? seasonView() : view === 'standings' ? standingsView() : view === 'stats' ? statsView() : view === 'playoffs' ? playoffsView() : view === 'fa' ? faView() : view === 'prospects' ? prospectsView() : view === 'draft' ? draftView() : scheduleView();
     main.querySelectorAll<HTMLButtonElement>('.ss-btn').forEach((b) => (b.disabled = busy));
   };
   const act = (a: string | undefined) => {
@@ -724,6 +849,16 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
     if (a === 'nextday') o.fa?.onNextDay();
     if (a === 'nexthour') o.deadline?.onNextHour();
     if (a === 'skipdeadline') o.deadline?.onSkip();
+    if (a === 'draft' && o.draft) {
+      view = 'draft';
+      render();
+      main.scrollTop = 0;
+    }
+    if (a === 'dauto') o.draft?.onAuto();
+    if (a === 'dmine') o.draft?.onSimToMine();
+    if (a === 'dnext') o.draft?.onNext();
+    if (a === 'dend') o.draft?.onSimEnd();
+    if (a === 'dreset') o.draft?.onReset();
   };
   el.addEventListener('click', (e) => {
     const target = e.target as HTMLElement;
@@ -786,6 +921,40 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
       o.fa?.onPlayer(Number(faBtn.dataset.fa));
       return;
     }
+    // 7d-2: draft day.
+    const dTabBtn = target.closest<HTMLElement>('[data-dtab]');
+    if (dTabBtn) {
+      dTab = dTabBtn.dataset.dtab as 'board' | 'results';
+      render();
+      return;
+    }
+    const dPosBtn = target.closest<HTMLElement>('[data-dpos]');
+    if (dPosBtn) {
+      dPos = dPosBtn.dataset.dpos!;
+      render();
+      return;
+    }
+    const dMove = target.closest<HTMLButtonElement>('[data-dmove]');
+    if (dMove) {
+      if (!dMove.disabled && dMove.dataset.other) o.draft?.onMove(Number(dMove.dataset.dmove), Number(dMove.dataset.other));
+      return;
+    }
+    const dPick = target.closest<HTMLButtonElement>('[data-dpick]');
+    if (dPick) {
+      if (!busy) o.draft?.onPick(Number(dPick.dataset.dpick));
+      return;
+    }
+    const dPro = target.closest<HTMLElement>('[data-dprospect]');
+    if (dPro) {
+      o.draft?.onProspect(Number(dPro.dataset.dprospect));
+      return;
+    }
+    const dPl = target.closest<HTMLElement>('[data-dplayer]');
+    if (dPl) {
+      o.draft?.onPlayer(Number(dPl.dataset.dplayer));
+      return;
+    }
+    if (target.closest('select')) return;
     const prBtn = target.closest<HTMLElement>('[data-prospect]');
     if (prBtn) {
       o.prospects?.onPlayer(Number(prBtn.dataset.prospect));
@@ -861,6 +1030,13 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
     }
     act(a);
   });
+  el.addEventListener('change', (e) => {
+    const sel = (e.target as HTMLElement).closest<HTMLSelectElement>('[data-dteam]');
+    if (sel) {
+      dTeam = Number(sel.value);
+      render();
+    }
+  });
   el.addEventListener('pointerdown', (e) => e.stopPropagation());
   // Enter = the main button of the SEASON view (play this week / sim the bye week / next season).
   // No key reaches the game underneath while this is open.
@@ -868,7 +1044,7 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
     if ((e.target as HTMLElement | null)?.closest?.('input, select, textarea')) return; // ⚙ panel
     if (document.getElementById('team-screen') || document.getElementById('box-score') || document.getElementById('contract-sheet') || document.getElementById('prospect-card')) return; // a screen on top handles its own keys
     e.stopImmediatePropagation();
-    if (e.type === 'keydown' && e.key === 'Enter' && (view === 'season' || view === 'fa')) {
+    if (e.type === 'keydown' && e.key === 'Enter' && (view === 'season' || view === 'fa' || view === 'draft')) {
       e.preventDefault();
       act(main.querySelector<HTMLElement>('.ss-btn.go')?.dataset.act);
     }

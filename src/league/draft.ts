@@ -17,7 +17,7 @@ import { capFor, deadIfCut, minSalary, releasePlayer, type Contract } from '../f
 import { classProspects } from './draftClass';
 import { SCOUT, boardOrder, errorOf, ratingEstimate } from './prospects';
 import { combineKnow } from './combine';
-import { knowFor } from './draftScouting';
+import { draftScout, knowFor } from './draftScouting';
 import { draftOrder, MOCK, starterAverages, teamNeeds } from './mockDraft';
 import type { League } from './league';
 import type { Season } from './season';
@@ -117,9 +117,64 @@ export function teamRead(league: League, teamId: number, p: Player): number {
   return ratingEstimate(p, know).mid + errorOf(p.id, 200 + teamId) * DRAFT_DAY.teamNoise - (SCOUT.boardPenalty[p.position] ?? 0);
 }
 
-/** The user's board: their own order (7d-2) else their scouts' ranking. */
+/** The user's board: their own order (7d-2), then everyone else in their scouts' ranking. */
 export function userBoard(league: League): Player[] {
-  return boardOrder(classProspects(league), (p) => knowFor(league, p));
+  const scouts = boardOrder(classProspects(league), (p) => knowFor(league, p));
+  const mine = draftScout(league)?.board;
+  if (!mine?.length) return scouts;
+  const at = new Map(mine.map((id, i) => [id, i]));
+  const rank = new Map(scouts.map((p, i) => [p.id, i]));
+  const key = (p: Player) => at.get(p.id) ?? mine.length + rank.get(p.id)!;
+  return [...scouts].sort((a, b) => key(a) - key(b));
+}
+
+/** Is the user's board in their own order (not just the scouts')? */
+export const boardIsMine = (league: League) => !!draftScout(league)?.board?.length;
+
+/** 7d-2: swaps a prospect with another on the user's board (the one just above / below him in the list shown). */
+export function swapOnBoard(league: League, id: number, other: number): boolean {
+  const sc = draftScout(league);
+  if (!sc) return false;
+  const ids = userBoard(league).map((p) => p.id);
+  const a = ids.indexOf(id);
+  const b = ids.indexOf(other);
+  if (a < 0 || b < 0 || a === b) return false;
+  [ids[a], ids[b]] = [ids[b], ids[a]];
+  sc.board = ids;
+  return true;
+}
+
+export function resetBoard(league: League) {
+  const sc = draftScout(league);
+  if (sc) delete sc.board;
+}
+
+export interface MyPick {
+  round: number;
+  /** Overall pick number (projected from the standings before the draft). */
+  pick: number;
+  /** The team it originally belonged to. */
+  from: number;
+  /** Already made (the player taken). */
+  player?: number;
+}
+
+/**
+ * The user's picks in the coming draft: owned picks for the class's year, numbered from the draft
+ * order (the draft's own once it has started, else `season`'s: the standings now, worst first).
+ */
+export function myPicks(league: League, season: Season, teamId: number): MyPick[] {
+  const cls = league.draftClass;
+  if (!cls) return [];
+  const d = league.draft?.year === cls.year ? league.draft : null;
+  const order = d ? d.order : draftOrder(season, league.teams);
+  const out: MyPick[] = [];
+  for (const m of d?.made ?? []) if (m.team === teamId) out.push({ round: m.round, pick: m.pick, from: m.from, player: m.player });
+  for (const k of league.picks ?? []) {
+    if (k.year !== cls.year || k.owner !== teamId) continue;
+    out.push({ round: k.round, pick: (k.round - 1) * order.length + order.indexOf(k.from) + 1, from: k.from });
+  }
+  return out.sort((a, b) => a.pick - b.pick);
 }
 
 /** Who an AI team takes with its pick. */

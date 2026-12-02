@@ -9,6 +9,7 @@ import './teamScreen.css';
 import { ATTRIBUTE_NAMES, MENTAL, PHYSICAL, TECHNICAL, type AttributeKey } from '../players/attributes';
 import { ATTR_SHORT, band, keyAttributes, otherPositions, potentialText, stars, unitOf } from '../players/display';
 import { PERSONALITY_TEXT } from '../players/personality';
+import { collegeText } from '../league/colleges';
 import { currentAbility, fullName, playerPersonality, ratingWords, type Player } from '../players/player';
 import { POSITION_NAMES, POSITIONS, STARTERS, type Position } from '../players/positions';
 import { TRAITS } from '../players/traits';
@@ -359,6 +360,7 @@ function profileHtml(r: RosterRow, tab: Tab, backLabel: string, stats?: PlayerSt
           <div class="ts-pmeta"><span class="ts-pos pos-${p.position}">${r.slot}</span> ${esc(POSITION_NAMES[p.position].toUpperCase())} · AGE ${p.age}</div>
           <div class="ts-plevel">${starsHtml(stars(ca))}<span>${ratingWords(ca).toUpperCase()}</span></div>
           <div class="ts-pot">POTENTIAL: ${potentialText(p).toUpperCase()} <span>(ROUGH GUESS, NO SCOUTS YET)</span></div>
+          ${p.drafted ? `<div class="ts-pot">DRAFTED: ROUND ${p.drafted.round}, PICK ${p.drafted.pick} · SEASON ${p.drafted.year} <span>(${esc(collegeText(p.college).school.toUpperCase())})</span></div>` : p.college !== undefined ? `<div class="ts-pot">UNDRAFTED <span>(${esc(collegeText(p.college).school.toUpperCase())})</span></div>` : ''}
         </div>
       </div>
       <div class="ts-tabs" role="tablist">
