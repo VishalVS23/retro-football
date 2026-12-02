@@ -72,13 +72,16 @@ export const pickId = (p: Pick<DraftPick, 'year' | 'round' | 'from'>) => `${p.ye
 
 /** Every team owns its own picks for the next TRADE.pickYears drafts; drafts that have passed drop off. */
 export function ensurePicks(league: League, year: number): boolean {
-  const have = new Map((league.picks ?? []).filter((p) => p.year > year).map((p) => [pickId(p), p]));
+  // 7d: picks already used in a draft that's under way (or over) are gone for good.
+  const d = league.draft;
+  const used = new Set(d ? d.made.map((m) => pickId({ year: d.year, round: m.round, from: m.from })) : []);
+  const have = new Map((league.picks ?? []).filter((p) => p.year > year && !used.has(pickId(p))).map((p) => [pickId(p), p]));
   let changed = (league.picks ?? []).length !== have.size;
   for (let y = year + 1; y <= year + TRADE.pickYears; y++)
     for (let round = 1; round <= TRADE.rounds; round++)
       for (const t of league.teams) {
         const id = pickId({ year: y, round, from: t.id });
-        if (!have.has(id)) {
+        if (!have.has(id) && !used.has(id)) {
           have.set(id, { year: y, round, from: t.id, owner: t.id });
           changed = true;
         }

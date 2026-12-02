@@ -221,6 +221,7 @@ import {
 } from '../league/draftScouting';
 import { DRILLS, DRILL_NAMES, drillText, holdCombine, type CombineSummary } from '../league/combine';
 import { mockDraft } from '../league/mockDraft';
+import { simPicks, startDraft, trimRoster } from '../league/draft';
 import { PERSONALITY_TEXT } from '../players/personality';
 import { scoutNews } from '../story/news';
 import { closeProspectCard, openProspectCard, type ProspectCardData } from '../ui/prospectCard';
@@ -3052,7 +3053,7 @@ export class FieldScene extends Phaser.Scene {
   }
 
   /** 6a: START NEXT SEASON: contracts that ran out re-sign (6b-1: at their asking price) or leave, rosters are filled; news for the user. */
-  private newContractYear(year: number, last: LastSeason) {
+  private newContractYear(year: number, last: LastSeason, prev: Season) {
     const l = this.league!;
     const me = l.userTeamId!;
     const ask = this.asker(year, last);
@@ -3061,12 +3062,18 @@ export class FieldScene extends Phaser.Scene {
     // 6c-2: free agency normally ran on the season screen already; older saves (or a skipped one) run it now.
     const opened = l.fa?.year === year - 1 ? null : openFreeAgency(l, this.saveSeed, year - 1, ctx);
     finishFreeAgency(l, this.saveSeed, ctx);
+    // 7d: the draft (picks still to be made are made now: yours from the top of your board).
+    const draftStart = startDraft(l, prev);
+    const auto = draftStart ? simPicks(l, false).filter((m) => m.team === me).map((m) => m.player) : [];
     const done = startContractYear(l, this.saveSeed, year, {
       askFor: (p, teamId) => ask(p, teamId).perYear,
       userTeamId: me,
       // 6b-2: incentives: did he reach his milestone last season?
       earned: (p, key, target) => (key === 'games' ? (last.games.get(p.id) ?? 0) : ((last.totals[p.id] as Record<string, number> | undefined)?.[key] ?? 0)) >= target,
     });
+    // 7d: rookies can push a roster past 31: everyone cuts back before the season.
+    const cuts = l.teams.map((t) => trimRoster(l, t.id, year));
+    if (draftStart) this.draftNews(year, auto, cuts[me]);
     const signed = fillRosters(l, this.saveSeed, year, me);
     // 6c-3a: practice squads: AI teams keep their young prospects, everyone fills empty spots.
     const practice = practiceYear(l, this.saveSeed, year, me);
@@ -3087,6 +3094,29 @@ export class FieldScene extends Phaser.Scene {
       cap: money(capFor(year)),
       open: ACTIVE_MAX - l.teams[me].roster.length,
     });
+  }
+
+  /** 7d: the draft's inbox message: your class, the first round, anyone cut to get back to 31. */
+  private draftNews(year: number, auto: number[], cut: number[]) {
+    const l = this.league!;
+    const d = l.draft;
+    if (!d) return;
+    const me = l.userTeamId!;
+    const line = (m: { pick: number; round: number; player: number; team: number; from: number }) => {
+      const p = l.players[m.player];
+      const via = m.team !== m.from ? ` (from {a:${m.from}})` : '';
+      return `${m.pick}. {a:${m.team}}${via}: {p:${p.id}}, ${p.position}, ${collegeText(p.college).school}`;
+    };
+    const mine = d.made.filter((m) => m.team === me);
+    const body: string[] = [];
+    if (mine.length) {
+      body.push('YOUR CLASS:');
+      for (const m of mine) body.push(`Round ${m.round}, pick ${m.pick}: {p:${m.player}}, ${l.players[m.player].position}, ${collegeText(l.players[m.player].college).school}${auto.includes(m.player) ? ' (top of your board)' : ''}.`);
+      body.push('Rookies sign 4-season deals on a fixed scale by pick number.');
+    } else body.push('You had no picks in this draft.');
+    if (cut.length) body.push(`CUT TO GET BACK TO 31 PLAYERS: ${cut.map((id) => `{p:${id}} (${l.players[id].position})`).join(', ')}.`);
+    body.push('FIRST ROUND:', ...d.made.filter((m) => m.round === 1).map(line));
+    this.news = leagueNews(this.news, year, 0, mine.length ? `THE DRAFT: YOU TAKE ${l.players[mine[0].player].lastName.toUpperCase()} AT ${mine[0].pick}` : 'THE DRAFT', body, true);
   }
 
   /** 4c: one player's season, game log and past seasons (for the profile's STATS tab). */
@@ -3260,7 +3290,7 @@ export class FieldScene extends Phaser.Scene {
         // 5a: last season's news stays a year.
         this.news = pruneNews(this.news, next.year);
         // 6a: contracts that ran out (re-signed or gone), then teams fill their rosters.
-        this.newContractYear(next.year, last);
+        this.newContractYear(next.year, last, s);
         // The new season's preview (after the roster changes).
         this.news = this.seasonPreview(this.news, next, championOf(s)?.champion);
         // 6d-3a: old offers run out; maybe new ones for the new season's first week.

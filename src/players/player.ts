@@ -44,6 +44,8 @@ export interface Player {
   prospect?: number;
   /** 7a: his college (index into COLLEGES in league/colleges.ts). */
   college?: number;
+  /** 7d: where he was drafted (draft year, round, overall pick, the team that picked him). */
+  drafted?: { year: number; round: number; pick: number; team: number };
 }
 
 export const clampAttr = (v: number) => Math.min(ATTR_MAX, Math.max(ATTR_MIN, Math.round(v)));
