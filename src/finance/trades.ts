@@ -25,6 +25,8 @@ export const TRADE = {
   /** Draft rounds (Stage 7) and how many drafts ahead picks can be traded. */
   rounds: 4,
   pickYears: 3,
+  /** 7d-3: roster limit for trades in the offseason (rookies join before the cuts back to 31). */
+  offseasonRoster: 36,
   /** Seasons of a contract a GM counts. */
   seasonsCounted: 3,
   /** Each season's worth less this x the salary his new team pays. */
@@ -101,6 +103,10 @@ export interface TradeCtx {
   rank: number[];
   /** The user's team: it must make roster room itself; AI teams release their least valuable man to make room. */
   user: number | null;
+  /** 7d-3: the most players a team may have after a trade (TRADE.offseasonRoster in the offseason: rookies join before the cuts). */
+  rosterMax?: number;
+  /** 7d-3: the draft under way: its year and order, so its picks are valued by their real slot. */
+  draft?: { year: number; order: number[] };
 }
 
 export function tradeCtx(league: League, year: number, seasonOver: boolean, user: number | null = league.userTeamId): TradeCtx {
@@ -108,7 +114,8 @@ export function tradeCtx(league: League, year: number, seasonOver: boolean, user
   const order = league.teams.map((t) => t.id).sort((a, b) => overall[b] - overall[a] || a - b);
   const rank: number[] = [];
   order.forEach((id, i) => (rank[id] = i));
-  return { year, season: seasonOver ? year + 1 : year, plans: league.teams.map((t) => t.plan ?? 'retool'), rank, user };
+  const d = league.draft && league.draftClass?.year === league.draft.year ? { year: league.draft.year, order: league.draft.order } : undefined;
+  return { year, season: seasonOver ? year + 1 : year, plans: league.teams.map((t) => t.plan ?? 'retool'), rank, user, rosterMax: seasonOver ? TRADE.offseasonRoster : ACTIVE_MAX, ...(d && { draft: d }) };
 }
 
 /** A small fixed hash (the GM's read of a player is fixed, not re-rolled). */
@@ -159,7 +166,9 @@ export function playerValue(league: League, ctx: TradeCtx, p: Player, teamId: nu
 
 /** How much `teamId` values a pick. */
 export function pickValue(ctx: TradeCtx, pick: DraftPick, teamId: number): number {
-  const n = 32 - ctx.rank[pick.from]; // the best team picks last
+  // The best team picks last; 7d-3: once the draft order is set, the pick's real slot.
+  const slot = ctx.draft && ctx.draft.year === pick.year ? ctx.draft.order.indexOf(pick.from) + 1 : 0;
+  const n = slot > 0 ? slot : 32 - ctx.rank[pick.from];
   const within = 1 + TRADE.pickSpread * (0.5 - (n - 1) / 31);
   const away = Math.max(0, pick.year - (ctx.year + 1));
   return Math.round(capFor(ctx.season) * TRADE.pickRound[pick.round - 1] * within * Math.pow(TRADE.pickYearDiscount, away) * TRADE.pickPlan[ctx.plans[teamId]]);
@@ -229,9 +238,12 @@ export function checkTrade(league: League, ctx: TradeCtx, t: Trade): Check {
   ] as const) {
     const size = league.teams[s.team].roster.length - s.players.length + o.players.length;
     const abbr = league.teams[s.team].abbr;
-    if (size > ACTIVE_MAX && (s.team === ctx.user || size > ACTIVE_MAX + 2))
-      return { ok: false, reason: s.team === ctx.user ? `YOU WOULD HAVE ${size} PLAYERS (MAX ${ACTIVE_MAX}): RELEASE SOMEONE FIRST` : `${abbr} WOULD HAVE ${size} PLAYERS (MAX ${ACTIVE_MAX})` };
-    if (size < ACTIVE_MIN) return { ok: false, reason: `${abbr} WOULD HAVE ${size} PLAYERS (MIN ${ACTIVE_MIN})` };
+    const max = ctx.rosterMax ?? ACTIVE_MAX;
+    // A trade that doesn't add players never fails on size (rookies can put a team over before the cuts).
+    const grows = o.players.length > s.players.length;
+    if (grows && size > max && (s.team === ctx.user || size > max + 2))
+      return { ok: false, reason: s.team === ctx.user ? `YOU WOULD HAVE ${size} PLAYERS (MAX ${max}): RELEASE SOMEONE FIRST` : `${abbr} WOULD HAVE ${size} PLAYERS (MAX ${max})` };
+    if (size < ACTIVE_MIN && s.players.length > o.players.length) return { ok: false, reason: `${abbr} WOULD HAVE ${size} PLAYERS (MIN ${ACTIVE_MIN})` };
     const cap = spaceAfter(league, ctx, t, s.team);
     if (cap.after < 0 && cap.after < cap.before) return { ok: false, reason: `${abbr} CAN'T FIT IT UNDER THE SEASON ${ctx.season} CAP` };
   }
@@ -356,7 +368,7 @@ export function executeTrade(league: League, ctx: TradeCtx, t: Trade): void {
     const team = league.teams[s.team];
     if (s.team === ctx.user) continue;
     const got = new Set(s.team === t.a.team ? t.b.players : t.a.players);
-    while (team.roster.length > ACTIVE_MAX) {
+    while (team.roster.length > (ctx.rosterMax ?? ACTIVE_MAX)) {
       const cut = team.roster
         .filter((id) => !got.has(id))
         .map((id) => league.players[id])

@@ -221,8 +221,9 @@ import {
 } from '../league/draftScouting';
 import { DRILLS, DRILL_NAMES, drillText, holdCombine, type CombineSummary } from '../league/combine';
 import { mockDraft } from '../league/mockDraft';
-import { boardIsMine, draftOver, makePick, myPicks, onClock, resetBoard, simPicks, startDraft, swapOnBoard, trimRoster, userBoard } from '../league/draft';
+import { boardIsMine, draftOver, makePick, myPicks, onClock, resetBoard, startDraft, swapOnBoard, trimRoster, userBoard } from '../league/draft';
 import { seasonReview, topNeeds } from '../league/review';
+import { acceptDraftOffer, declineDraftOffer, offerTrade, simDraft, slotOf, userDraftOffer } from '../league/draftTrades';
 import { PERSONALITY_TEXT } from '../players/personality';
 import { scoutNews } from '../story/news';
 import { closeProspectCard, openProspectCard, type ProspectCardData } from '../ui/prospectCard';
@@ -3069,7 +3070,7 @@ export class FieldScene extends Phaser.Scene {
     finishFreeAgency(l, this.saveSeed, ctx);
     // 7d: the draft (picks still to be made are made now: yours from the top of your board).
     const draftStart = startDraft(l, prev);
-    if (draftStart) for (const m of simPicks(l, false)) if (m.team === me) this.autoPicks.add(m.player);
+    if (draftStart) for (const m of simDraft(l, tradeCtx(l, prev.year, true, me), this.saveSeed, false)) if (m.team === me) this.autoPicks.add(m.player);
     const done = startContractYear(l, this.saveSeed, year, {
       askFor: (p, teamId) => ask(p, teamId).perYear,
       userTeamId: me,
@@ -3128,6 +3129,10 @@ export class FieldScene extends Phaser.Scene {
       for (const m of mine) body.push(`Round ${m.round}, pick ${m.pick}: {p:${m.player}}, ${l.players[m.player].position}, ${collegeText(l.players[m.player].college).school}${auto.includes(m.player) ? ' (auto-pick: top of your board)' : ''}.`);
       body.push('Rookies sign 4-season deals on a fixed scale by pick number. Rosters can be over 31 until the season starts; then everyone cuts back to 31.');
     } else body.push('You had no picks in this draft.');
+    const myTrades = (d.trades ?? []).filter((x) => x.up === me || x.down === me);
+    if (myTrades.length) body.push(`YOUR DRAFT TRADES: ${myTrades.map((x) => (x.down === me ? `moved down from #${x.pick} with {a:${x.up}}` : `moved up to #${x.pick} with {a:${x.down}}`)).join('; ')}.`);
+    const others = (d.trades ?? []).filter((x) => x.up !== me && x.down !== me);
+    if (others.length) body.push(`OTHER DRAFT TRADES: ${others.map((x) => `{a:${x.up}} moved up to #${x.pick} with {a:${x.down}}`).join('; ')}.`);
     body.push('Every pick is on the DRAFT screen (RESULTS) until the season starts.', 'FIRST ROUND:', ...d.made.filter((m) => m.round === 1).map(line));
     this.news = leagueNews(this.news, year, week, mine.length ? `THE DRAFT: YOU TAKE ${l.players[mine[0].player].lastName.toUpperCase()} AT ${mine[0].pick}` : 'THE DRAFT', body, true);
   }
@@ -3400,7 +3405,10 @@ export class FieldScene extends Phaser.Scene {
   private pickText(id: string): string {
     const l = this.league!;
     const p = (l.picks ?? []).find((x) => pickId(x) === id);
-    return p ? `S${p.year} ROUND ${p.round} PICK${p.from !== p.owner ? ` (${l.teams[p.from].abbr})` : ''}` : id;
+    if (!p) return id;
+    // 7d-3: this draft's picks by number once the order is set.
+    const n = slotOf(l, id);
+    return n ? `PICK #${n} (S${p.year} ROUND ${p.round})` : `S${p.year} ROUND ${p.round} PICK${p.from !== p.owner ? ` (${l.teams[p.from].abbr})` : ''}`;
   }
 
   /** What one side of a trade gives, as news text. */
@@ -3574,16 +3582,13 @@ export class FieldScene extends Phaser.Scene {
     };
     const itemIds = (a: { players: number[]; picks: string[] }) => [...a.players.map((id) => `p${id}`), ...a.picks.map((id) => `k${id}`)];
     const name = (id: number) => `${l.players[id].firstName[0]}. ${l.players[id].lastName}`.toUpperCase();
-    const pickText = (id: string) => {
-      const p = (l.picks ?? []).find((x) => pickId(x) === id);
-      return p ? `S${p.year} ROUND ${p.round} PICK${p.from !== p.owner ? ` (${l.teams[p.from].abbr})` : ''}` : id;
-    };
+    const pickText = (id: string) => this.pickText(id);
     openTradeScreen({
       teams: l.teams.map((t) => ({ id: t.id, abbr: t.abbr, name: `${t.city} ${t.nickname}`, color: t.colors[0], record: recordText(rows[t.id]), plan: plan(t.id) })),
       userTeamId: me,
       note: over
-        ? 'OFFSEASON: CONTRACTS COUNT FROM NEXT SEASON. PICKS ARE FOR THE NEXT 3 DRAFTS (STAGE 7 BRINGS THE DRAFT).'
-        : `TRADE DEADLINE: AFTER WEEK ${TRADE_DEADLINE_WEEK}. PICKS ARE FOR THE NEXT 3 DRAFTS (STAGE 7 BRINGS THE DRAFT).`,
+        ? 'OFFSEASON: CONTRACTS COUNT FROM NEXT SEASON. ROSTERS MAY GO TO 36 UNTIL THE CUTS. PICKS ARE FOR THE NEXT 3 DRAFTS; ONCE THE DRAFT ORDER IS SET, THIS DRAFT\'S PICKS SHOW THEIR NUMBER.'
+        : `TRADE DEADLINE: AFTER WEEK ${TRADE_DEADLINE_WEEK}. PICKS ARE FOR THE NEXT 3 DRAFTS.`,
       block: blockOf(l, me).map((id) => `${l.players[id].position} ${name(id)}`).join(', ') || null,
       ...(draft
         ? { start: { team: draft.team, give: draft.give, get: draft.get } }
@@ -3629,7 +3634,10 @@ export class FieldScene extends Phaser.Scene {
         const picks: TradeItem[] = (l.picks ?? [])
           .filter((p) => p.owner === team)
           .sort((a, b) => a.year - b.year || a.round - b.round)
-          .map((p) => ({ id: `k${pickId(p)}`, label: `SEASON ${p.year} DRAFT · ROUND ${p.round}`, sub: p.from !== team ? `ORIGINALLY ${l.teams[p.from].abbr}'S` : 'THEIR OWN PICK' }));
+          .map((p) => {
+            const n = slotOf(l, pickId(p));
+            return { id: `k${pickId(p)}`, label: n ? `SEASON ${p.year} DRAFT · PICK #${n} (ROUND ${p.round})` : `SEASON ${p.year} DRAFT · ROUND ${p.round}`, sub: p.from !== team ? `ORIGINALLY ${l.teams[p.from].abbr}'S` : 'THEIR OWN PICK' };
+          });
         return { players, picks };
       },
       look: (d) => {
@@ -3678,7 +3686,8 @@ export class FieldScene extends Phaser.Scene {
         this.tradeDone(t, d.team, c, cutBefore);
         return { kind: 'accept', message: `DONE. THE TRADE WITH ${abbr} IS COMPLETE (DETAILS IN YOUR INBOX).` };
       },
-      onClose: () => this.openSeason(),
+      // 7d-3: during the draft, back to the draft screen.
+      onClose: () => this.openSeason(undefined, l.draft && l.draft.year === l.draftClass?.year && !draftOver(l) && seasonDone(s) ? 'draft' : undefined),
     });
   }
 
@@ -3840,6 +3849,12 @@ export class FieldScene extends Phaser.Scene {
     const next = myPicks(l, s, me).find((k) => k.player === undefined);
     const needs = topNeeds(l, me);
     const pros = this.prospectsScreen();
+    const ctx = tradeCtx(l, s.year, true, me);
+    // 7d-3: a trade-up offer for your pick (rolled once per pick; saved so a reload doesn't re-roll).
+    const rolledBefore = (d.rolled ?? []).length;
+    const offer = userDraftOffer(l, ctx, this.saveSeed);
+    if ((d.rolled ?? []).length !== rolledBefore) void setLeague(l);
+    const OFFER_WORDS = { good: 'GOOD FOR YOU', fair: 'FAIR', bad: 'BAD FOR YOU' } as const;
     const after = () => {
       void setLeague(l);
       if (draftOver(l)) {
@@ -3884,17 +3899,32 @@ export class FieldScene extends Phaser.Scene {
         }
       },
       onSimToMine: () => {
-        simPicks(l, true);
+        simDraft(l, ctx, this.saveSeed, true);
         after();
       },
       onNext: () => {
-        simPicks(l, true, 1);
+        simDraft(l, ctx, this.saveSeed, true, 1);
         after();
       },
       onSimEnd: () => {
-        for (const m of simPicks(l, false)) if (m.team === me) this.autoPicks.add(m.player);
+        for (const m of simDraft(l, ctx, this.saveSeed, false)) if (m.team === me) this.autoPicks.add(m.player);
         after();
       },
+      offer: offer && {
+        text: `${ab(offer.team)} WANT TO MOVE UP TO #${offer.pick} (THEY LIKE ${l.players[offer.target].position} ${l.players[offer.target].firstName[0]}. ${l.players[offer.target].lastName.toUpperCase()}). THEY OFFER: ${offer.picks.map((k) => this.pickText(k)).join(' + ')}.`,
+        view: offerView(l, ctx, offerTrade(l, offer), me),
+        words: OFFER_WORDS[offerView(l, ctx, offerTrade(l, offer), me)],
+        onAccept: () => {
+          if (acceptDraftOffer(l, ctx)) after();
+        },
+        onDecline: () => {
+          declineDraftOffer(l);
+          void setLeague(l);
+          this.openSeason(undefined, 'draft');
+        },
+      },
+      trades: [...(d.trades ?? [])].reverse().map((x) => `${ab(x.up)} MOVE UP TO #${x.pick} WITH ${ab(x.down)}`),
+      ...(this.tradeOpen() && { onTrades: () => this.openTrades() }),
       onMove: (id, other) => {
         if (swapOnBoard(l, id, other)) {
           void setLeague(l);

@@ -218,6 +218,10 @@ export interface DraftScreen {
   onReset: () => void;
   onProspect: (id: number) => void;
   onPlayer: (id: number) => void;
+  /** 7d-3: a trade-up offer for your pick on the clock (null = none), trades made during the draft (newest first), the trade screen. */
+  offer: { text: string; view: 'good' | 'fair' | 'bad'; words: string; onAccept: () => void; onDecline: () => void } | null;
+  trades: string[];
+  onTrades?: () => void;
 }
 /** 7d-2: the draft view's tab and filters (kept while the screen reopens). */
 let dTab: 'board' | 'results' = 'board';
@@ -447,6 +451,15 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
       : d.mine
         ? '<button type="button" class="ss-btn go" data-act="dauto">AUTO-PICK &gt;</button><button type="button" class="ss-btn sim" data-act="dend">SIM TO THE END</button>'
         : '<button type="button" class="ss-btn go" data-act="dmine">SIM TO MY PICK &gt;</button><button type="button" class="ss-btn sim" data-act="dnext">NEXT PICK</button><button type="button" class="ss-btn sim" data-act="dend">SIM TO THE END</button>';
+    const tradeBtn = !d.over && d.onTrades ? '<button type="button" class="ss-btn sim" data-act="dtrades">TRADES</button>' : '';
+    const offer = d.offer
+      ? `<div class="ss-doffer">
+          <div class="ss-card-title">TRADE OFFER</div>
+          <div class="ss-note">${esc(d.offer.text)}</div>
+          <div class="ss-offerview">ASSISTANT GM: <span class="ss-ov ${d.offer.view}">${esc(d.offer.words)}</span></div>
+          <div class="ss-btns"><button type="button" class="ss-btn sim" data-act="daccept">ACCEPT</button><button type="button" class="ss-btn red" data-act="ddecline">DECLINE</button></div>
+        </div>`
+      : '';
     const all = d.results();
     const lastPicks = d.over ? '' : all.slice(-4).reverse().map((r) => `<span>${r.pick}. ${esc(t(r.teamId).abbr)}: ${esc(r.pos)} ${esc(r.name)}</span>`).join('');
     let body: string;
@@ -496,7 +509,9 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
       <div class="ss-note">${esc(d.picks)}</div>
       ${d.needs ? `<div class="ss-note ss-dneeds">${esc(d.needs)}</div>` : ''}
       ${lastPicks ? `<div class="ss-dlast">LAST PICKS: ${lastPicks}</div>` : ''}
-      <div class="ss-btns">${btns}</div>
+      ${d.trades.length ? `<div class="ss-dlast">DRAFT TRADES: ${d.trades.slice(0, 3).map((x) => `<span>${esc(x)}</span>`).join('')}</div>` : ''}
+      ${offer}
+      <div class="ss-btns">${btns}${tradeBtn}</div>
       ${d.over ? '' : `<div class="ss-cats">${(['board', 'results'] as const).map((x) => `<button type="button" class="ss-chip${tab === x ? ' on' : ''}" data-dtab="${x}">${x === 'board' ? 'YOUR BOARD' : 'RESULTS'}</button>`).join('')}</div>`}
       ${body}`;
   };
@@ -859,6 +874,9 @@ export function openSeasonScreen(o: SeasonScreenOptions) {
     if (a === 'dnext') o.draft?.onNext();
     if (a === 'dend') o.draft?.onSimEnd();
     if (a === 'dreset') o.draft?.onReset();
+    if (a === 'dtrades') o.draft?.onTrades?.();
+    if (a === 'daccept') o.draft?.offer?.onAccept();
+    if (a === 'ddecline') o.draft?.offer?.onDecline();
   };
   el.addEventListener('click', (e) => {
     const target = e.target as HTMLElement;

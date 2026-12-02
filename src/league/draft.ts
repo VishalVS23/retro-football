@@ -21,6 +21,7 @@ import { draftScout, knowFor } from './draftScouting';
 import { draftOrder, MOCK, starterAverages, teamNeeds } from './mockDraft';
 import type { League } from './league';
 import type { Season } from './season';
+import type { DraftOffer, DraftTradeRecord } from './draftTrades';
 
 export const DRAFT_DAY = {
   rounds: 4,
@@ -61,6 +62,10 @@ export interface DraftState {
   /** Original team ids in pick order (every round). */
   order: number[];
   made: DraftSelection[];
+  /** 7d-3: the trade-up offer to the user on the clock, trades made during the draft, picks already rolled for a trade. */
+  offer?: DraftOffer;
+  trades?: DraftTradeRecord[];
+  rolled?: number[];
 }
 
 /** Where a player was drafted (kept for his profile). */
@@ -280,5 +285,10 @@ export function sanitizeDraft(raw: unknown, teamCount: number, playerCount: numb
   const ok = (s: DraftSelection) =>
     s && [s.pick, s.round, s.from, s.team, s.player].every(Number.isInteger) && s.team >= 0 && s.team < teamCount && s.player >= 0 && s.player < playerCount;
   if (!d.made.every(ok)) return null;
+  const okTeam = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) < teamCount;
+  if (d.rolled !== undefined && !(Array.isArray(d.rolled) && d.rolled.every(Number.isInteger))) d.rolled = [];
+  if (d.trades !== undefined && !(Array.isArray(d.trades) && d.trades.every((x) => x && Number.isInteger(x.pick) && okTeam(x.up) && okTeam(x.down) && Array.isArray(x.gave)))) d.trades = [];
+  const o = d.offer;
+  if (o !== undefined && !(o && Number.isInteger(o.pick) && okTeam(o.team) && Array.isArray(o.picks) && Number.isInteger(o.target))) delete d.offer;
   return d as DraftState;
 }
