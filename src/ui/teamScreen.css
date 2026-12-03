@@ -696,3 +696,41 @@
   font-size: 7px;
   color: var(--ts-dim);
 }
+
+/* 8a-2: rating history graph */
+.ts-hist {
+  display: block;
+  width: 100%;
+  max-width: 330px;
+  height: auto;
+  margin-top: 4px;
+}
+.ts-hist polyline {
+  fill: none;
+  stroke: var(--ts-gold);
+  stroke-width: 2;
+}
+.ts-hist rect {
+  fill: var(--ts-gold);
+  stroke: var(--ts-navy);
+  stroke-width: 1;
+}
+.ts-hist rect.now {
+  fill: #3ddc84;
+}
+.ts-hist .grid line {
+  stroke: var(--ts-border);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+.ts-hist text {
+  font-family: inherit;
+  font-size: 7px;
+  fill: var(--ts-dim);
+}
+.ts-histline .up {
+  color: #3ddc84;
+}
+.ts-histline .down {
+  color: #ef7b63;
+}

@@ -256,6 +256,7 @@ import { defenseLineup, kickingUnit, offenseLineup, type DefenseLineup, type Kic
 import { isPressureKick, kickerRules, pressureSweep, punterRules } from '../sim/kickRatings';
 import { currentAbility, type Player } from '../players/player';
 import { inSeasonDevelopment, offseasonDevelopment, seasonRetirements } from '../players/development';
+import { developmentReport, inSeasonReport, notableRetirements } from '../story/devNews';
 import { contestedCatchRatio, contestMods, coverFor, matchupEdge, receiverCatchChance, receiverRunParams, safetyReadTime } from '../sim/coverRatings';
 import { arm, missLanding, missRadius, offTargetCatchFactor, qbReadChance } from '../sim/qbRatings';
 import { isFreshGame, sanitizeSavedGame, type SavedGame } from '../save/savedGame';
@@ -3008,12 +3009,25 @@ export class FieldScene extends Phaser.Scene {
     void setLeague(l);
   }
 
+  /** 8a-2: your active roster and practice squad. */
+  private myPlayers(): Set<number> {
+    const l = this.league!;
+    const t = l.userTeamId === null ? null : l.teams[l.userTeamId];
+    return new Set(t ? [...t.roster, ...t.practice] : []);
+  }
+
   /** 8a: retirements when a season ends (once a season); a message if any of yours retired. */
   private retirementNews(year: number, week: number) {
     const l = this.league!;
     const gone = seasonRetirements(l, this.saveSeed, year);
     const me = l.userTeamId;
     const mine = gone.filter((r) => r.team === me);
+    const notable = notableRetirements(gone, me);
+    if (notable.length)
+      this.news = leagueNews(this.news, year, week, notable.length === 1 ? `${l.players[notable[0].id].lastName.toUpperCase()} RETIRES` : `${notable.length} NOTABLE RETIREMENTS`, [
+        `${notable.slice(0, 8).map((r) => `{p:${r.id}} (${l.players[r.id].position}, ${r.age}, ${r.team >= 0 ? `{a:${r.team}}` : 'free agent'})`).join(', ')} ${notable.length === 1 ? 'has' : 'have'} retired.`,
+        `${gone.length} players retired around the league in all.`,
+      ]);
     if (mine.length)
       this.news = leagueNews(
         this.news,
@@ -3098,7 +3112,9 @@ export class FieldScene extends Phaser.Scene {
     // 7e: whoever wasn't drafted joins the free-agent pool (AI practice squads pick from it below).
     closeDraft(l);
     // 8a: everyone a year older: young players grow, veterans decline (rookies just drafted don't age).
-    offseasonDevelopment(l, this.saveSeed, year, last.games, 17);
+    const grew = offseasonDevelopment(l, this.saveSeed, year, last.games, 17);
+    const report = developmentReport(grew, this.myPlayers(), (id) => l.players[id]);
+    if (report) this.news = leagueNews(this.news, year, 0, `DEVELOPMENT REPORT: SEASON ${year}`, report, true);
     const done = startContractYear(l, this.saveSeed, year, {
       askFor: (p, teamId) => ask(p, teamId).perYear,
       userTeamId: me,
@@ -4674,7 +4690,9 @@ export class FieldScene extends Phaser.Scene {
       // 7b: the scouts' week (regular season and playoffs).
       this.scoutTheWeek(s.year, week);
       // 8a: every few weeks of the regular season young players move a little.
-      inSeasonDevelopment(l, this.saveSeed, s.year, week, ratedGames(this.leagueStats.boxes), week);
+      const grew = inSeasonDevelopment(l, this.saveSeed, s.year, week, ratedGames(this.leagueStats.boxes), week);
+      const grewText = l.userTeamId === null ? null : inSeasonReport(grew, this.myPlayers(), (id) => l.players[id]);
+      if (grewText) this.news = leagueNews(this.news, s.year, week, 'PLAYER DEVELOPMENT: YOUR YOUNG PLAYERS', grewText, true);
       // 7c: mock drafts after weeks 9 and 18; the combine (and the last mock) once the championship is played.
       if (week === 9 || week === 18) this.mockNews(s.year, week, week === 9 ? 1 : 2);
       if (seasonDone(next) && !seasonDone(s)) {

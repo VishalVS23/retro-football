@@ -311,6 +311,37 @@ function moveHtml(c: ContractView): string {
   return html ? `<div class="ts-section"><div class="ts-h">ROSTER MOVE</div>${html}</div>` : '';
 }
 
+/** 8a-2: his rating at the end of each season he played, then now (a small line graph). */
+export function historyHtml(p: Player): string {
+  const now = currentAbility(p);
+  const pts: { label: string; r: number }[] = [...(p.history ?? [])].sort((a, b) => a[0] - b[0]).slice(-11).map(([y, r]) => ({ label: `S${y}`, r }));
+  pts.push({ label: 'NOW', r: now });
+  const head = '<div class="ts-h">RATING HISTORY</div>';
+  if (pts.length < 2) return `<div class="ts-section">${head}<div class="ts-text">NOW ${now.toFixed(1)}. A POINT IS ADDED AT THE END OF EVERY SEASON HE PLAYS.</div></div>`;
+  const W = 300;
+  const H = 96;
+  const left = 22;
+  const right = 10;
+  const top = 8;
+  const bottom = 18;
+  const rs = pts.map((x) => x.r);
+  const lo = Math.max(1, Math.floor(Math.min(...rs) - 1));
+  const hi = Math.min(20, Math.ceil(Math.max(...rs) + 1));
+  const xAt = (i: number) => left + ((W - left - right) * i) / (pts.length - 1);
+  const yAt = (r: number) => top + ((H - top - bottom) * (hi - r)) / Math.max(1, hi - lo);
+  const line = pts.map((x, i) => `${xAt(i).toFixed(1)},${yAt(x.r).toFixed(1)}`).join(' ');
+  const dots = pts
+    .map((x, i) => `<rect x="${(xAt(i) - 3).toFixed(1)}" y="${(yAt(x.r) - 3).toFixed(1)}" width="6" height="6" class="${i === pts.length - 1 ? 'now' : ''}"><title>${x.label}: ${x.r.toFixed(1)}</title></rect>`)
+    .join('');
+  const labels = pts.map((x, i) => `<text x="${xAt(i).toFixed(1)}" y="${H - 4}" text-anchor="middle">${x.label}</text>`).join('');
+  const grid = [lo, Math.round((lo + hi) / 2), hi].map((v) => `<line x1="${left}" x2="${W - right}" y1="${yAt(v).toFixed(1)}" y2="${yAt(v).toFixed(1)}"/><text x="${left - 4}" y="${(yAt(v) + 3).toFixed(1)}" text-anchor="end">${v}</text>`).join('');
+  const last = pts[pts.length - 2].r;
+  const d = now - last;
+  const change = `${pts[pts.length - 2].label} ${last.toFixed(1)} · NOW ${now.toFixed(1)} (<span class="${d > 0.05 ? 'up' : d < -0.05 ? 'down' : ''}">${d >= 0 ? '+' : ''}${d.toFixed(1)}</span>)`;
+  return `<div class="ts-section">${head}<div class="ts-text ts-histline">${change}</div>
+    <svg class="ts-hist" viewBox="0 0 ${W} ${H}" role="img" aria-label="Rating history"><g class="grid">${grid}</g><polyline points="${line}"/>${dots}<g class="lab">${labels}</g></svg></div>`;
+}
+
 function profileHtml(r: RosterRow, tab: Tab, backLabel: string, stats?: PlayerStatsInfo, contract?: { view: ContractView | null; confirm: boolean; tagConfirm?: boolean }): string {
   const p = r.player;
   const ca = currentAbility(p);
@@ -343,6 +374,7 @@ function profileHtml(r: RosterRow, tab: Tab, backLabel: string, stats?: PlayerSt
     return rest.length ? `<div class="ts-section"><div class="ts-h">${title}</div>${rest.map((k) => attrRow(p, k, false)).join('')}</div>` : '';
   };
   const ratings = `
+    ${historyHtml(p)}
     <div class="ts-section">
       <div class="ts-h">KEY FOR A ${p.position}</div>
       ${keys.map((k) => attrRow(p, k, true)).join('')}
