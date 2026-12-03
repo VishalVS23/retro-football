@@ -21,6 +21,7 @@ import { sanitizeOffers, type TradeOffer } from '../finance/tradeOffers';
 import { sanitizeDraftClass, type DraftClass } from './draftClass';
 import { sanitizeDraftScout, type DraftScout } from './draftScouting';
 import { sanitizeDraft, type DraftState } from './draft';
+import { sanitizeHistory } from '../players/development';
 
 export interface Team extends TeamDef {
   id: number;
@@ -66,6 +67,10 @@ export interface League {
   draftScout?: DraftScout;
   /** 7d: the draft in progress (or the last one, once over). */
   draft?: DraftState;
+  /** 8a: the last season whose offseason development has run (START NEXT SEASON). */
+  developed?: number;
+  /** 8a: the last season after which retirements were decided. */
+  retiredYear?: number;
 }
 
 /** League generation tuning (not on-field feel, so it lives here rather than in feel.ts). */
@@ -281,11 +286,14 @@ export function sanitizeLeague(raw: unknown): League | null {
     // 6a: a damaged contract is dropped (a new one is made on load).
     if (p.contract !== undefined && !isContract(p.contract)) delete p.contract;
     if (p.extension !== undefined && !isContract(p.extension)) delete p.extension;
+    sanitizeHistory(p);
   }
   if (l.talks !== undefined) {
     if (!l.talks || typeof l.talks !== 'object') l.talks = {};
     else for (const [k, v] of Object.entries(l.talks)) if (!isTalk(v)) delete l.talks[Number(k)];
   }
+  if (l.developed !== undefined && !Number.isInteger(l.developed)) delete l.developed;
+  if (l.retiredYear !== undefined && !Number.isInteger(l.retiredYear)) delete l.retiredYear;
   if (l.freeAgents !== undefined && !(Array.isArray(l.freeAgents) && l.freeAgents.every(okId))) l.freeAgents = [];
   for (const t of l.teams) {
     if (t.dead !== undefined && !(Array.isArray(t.dead) && t.dead.every((d) => d && typeof d.year === 'number' && typeof d.amount === 'number' && Number.isFinite(d.amount) && (d.kind === undefined || d.kind === 'incentive')))) t.dead = [];

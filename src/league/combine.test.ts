@@ -52,7 +52,7 @@ describe('the combine (7c)', () => {
       expect(r.cone).toBeLessThan(8);
     }
     const list = classProspects(l);
-    const fast = list.filter((p) => p.attributes.speed >= 16);
+    const fast = list.filter((p) => p.attributes.speed >= 14);
     const slow = list.filter((p) => p.attributes.speed <= 8);
     const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
     expect(avg(fast.map((p) => cls.combine![p.id].forty))).toBeLessThan(avg(slow.map((p) => cls.combine![p.id].forty)) - 0.3);

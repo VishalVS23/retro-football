@@ -25,11 +25,12 @@ export const DRAFT = {
   ages: [21, 23] as [number, number],
   /**
    * The quality of the n-th best prospect (before the year's / position's strength and noise):
-   * low + span x (1 - n / size) ^ curve. About 15 at the top, 13.4 at pick 32, 12 at 64,
-   * 9.4 at 128 (the end of round 4), 7 at the bottom: a typical starter is 12-13, a backup ~9.
+   * low + span x (1 - n / size) ^ curve. About 12.5 at the top, 11 at pick 32, 9.7 at 64,
+   * 7.3 at 128 (the end of round 4), 5 at the bottom (8a: lower than before, rookies now grow toward
+   * their potential): a typical starter is 12-13, a backup ~9.
    */
-  qualityLow: 7,
-  qualitySpan: 8,
+  qualityLow: 5,
+  qualitySpan: 7.5,
   qualityCurve: 1.4,
   /** Random +/- on each prospect's quality. */
   noise: 0.8,

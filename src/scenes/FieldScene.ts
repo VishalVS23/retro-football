@@ -255,6 +255,7 @@ import type { RecordCell, SeasonStatsData } from '../ui/seasonScreen';
 import { defenseLineup, kickingUnit, offenseLineup, type DefenseLineup, type KickingUnit, type OffenseLineup } from '../league/lineup';
 import { isPressureKick, kickerRules, pressureSweep, punterRules } from '../sim/kickRatings';
 import { currentAbility, type Player } from '../players/player';
+import { inSeasonDevelopment, offseasonDevelopment, seasonRetirements } from '../players/development';
 import { contestedCatchRatio, contestMods, coverFor, matchupEdge, receiverCatchChance, receiverRunParams, safetyReadTime } from '../sim/coverRatings';
 import { arm, missLanding, missRadius, offTargetCatchFactor, qbReadChance } from '../sim/qbRatings';
 import { isFreshGame, sanitizeSavedGame, type SavedGame } from '../save/savedGame';
@@ -3007,6 +3008,27 @@ export class FieldScene extends Phaser.Scene {
     void setLeague(l);
   }
 
+  /** 8a: retirements when a season ends (once a season); a message if any of yours retired. */
+  private retirementNews(year: number, week: number) {
+    const l = this.league!;
+    const gone = seasonRetirements(l, this.saveSeed, year);
+    const me = l.userTeamId;
+    const mine = gone.filter((r) => r.team === me);
+    if (mine.length)
+      this.news = leagueNews(
+        this.news,
+        year,
+        week,
+        `RETIREMENTS: ${mine.length} OF YOUR PLAYERS`,
+        [
+          `${mine.map((r) => `{p:${r.id}} (${l.players[r.id].position}, ${r.age})`).join(', ')} retired. Their contracts end now (no dead money).`,
+          `${gone.length} players retired around the league.`,
+        ],
+        true,
+      );
+    void setLeague(l);
+  }
+
   /** 6b-2: after a week, agents answer the offers you sent in the season (inbox messages). */
   private answerPendingOffers(week: number) {
     const l = this.league!;
@@ -3063,6 +3085,8 @@ export class FieldScene extends Phaser.Scene {
     const l = this.league!;
     const me = l.userTeamId!;
     const ask = this.asker(year, last);
+    // 8a: retirements normally happened when the season ended; older saves get them now.
+    this.retirementNews(year - 1, 0);
     // 6c-1: free agency for the season just finished (no user offers yet: 6c-2 adds the screen).
     const ctx: FaContext = { form: last.form, winPct: last.winPct, userTeamId: me };
     // 6c-2: free agency normally ran on the season screen already; older saves (or a skipped one) run it now.
@@ -3073,6 +3097,8 @@ export class FieldScene extends Phaser.Scene {
     if (draftStart) for (const m of simDraft(l, tradeCtx(l, prev.year, true, me), this.saveSeed, false)) if (m.team === me) this.autoPicks.add(m.player);
     // 7e: whoever wasn't drafted joins the free-agent pool (AI practice squads pick from it below).
     closeDraft(l);
+    // 8a: everyone a year older: young players grow, veterans decline (rookies just drafted don't age).
+    offseasonDevelopment(l, this.saveSeed, year, last.games, 17);
     const done = startContractYear(l, this.saveSeed, year, {
       askFor: (p, teamId) => ask(p, teamId).perYear,
       userTeamId: me,
@@ -4647,6 +4673,8 @@ export class FieldScene extends Phaser.Scene {
         this.news = weekNews(this.news, { season: next, teams: this.newsTeams(), boxes: this.leagueStats.boxes, player: (id) => l.players[id], userTeamId: l.userTeamId }, week, FieldScene.CONF_SHORT);
       // 7b: the scouts' week (regular season and playoffs).
       this.scoutTheWeek(s.year, week);
+      // 8a: every few weeks of the regular season young players move a little.
+      inSeasonDevelopment(l, this.saveSeed, s.year, week, ratedGames(this.leagueStats.boxes), week);
       // 7c: mock drafts after weeks 9 and 18; the combine (and the last mock) once the championship is played.
       if (week === 9 || week === 18) this.mockNews(s.year, week, week === 9 ? 1 : 2);
       if (seasonDone(next) && !seasonDone(s)) {
@@ -4656,7 +4684,11 @@ export class FieldScene extends Phaser.Scene {
       // 6b-2: offers sent during the week get their answers.
       this.answerPendingOffers(week);
       // 6b-3: the season just ended: players with a big season and a cheap deal ask for a new one.
-      if (seasonDone(next) && !seasonDone(s)) this.seasonEndDemands(week);
+      if (seasonDone(next) && !seasonDone(s)) {
+        // 8a: older players retire when the season ends (before the re-sign window).
+        this.retirementNews(s.year, week);
+        this.seasonEndDemands(week);
+      }
       // 6d-3b: week 8 done = deadline day (trading open 5 more hours before week 9).
       if (!seasonDone(next) && week === TRADE_DEADLINE_WEEK && next.week === TRADE_DEADLINE_WEEK + 1) {
         next.deadlineHour = 1;

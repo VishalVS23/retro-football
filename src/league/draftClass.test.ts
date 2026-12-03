@@ -42,12 +42,13 @@ describe('draft classes', () => {
       const l = generateLeague(seed);
       generateDraftClass(l, seed, 2);
       const r = classProspects(l).map(currentAbility).sort((a, b) => b - a);
-      expect(r[0]).toBeGreaterThan(14);
-      expect(r[0]).toBeLessThan(19.5);
-      expect(r[31]).toBeGreaterThan(12);
-      expect(r[31]).toBeLessThan(15);
-      expect(r[127]).toBeGreaterThan(8);
-      expect(r[127]).toBeLessThan(11);
+      // 8a: rookies start lower and grow (the best ~12.5, a typical first-rounder ~11.5).
+      expect(r[0]).toBeGreaterThan(11.5);
+      expect(r[0]).toBeLessThan(17);
+      expect(r[31]).toBeGreaterThan(10);
+      expect(r[31]).toBeLessThan(13);
+      expect(r[127]).toBeGreaterThan(6);
+      expect(r[127]).toBeLessThan(9.5);
     }
   });
 

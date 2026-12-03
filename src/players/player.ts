@@ -48,6 +48,8 @@ export interface Player {
   drafted?: { year: number; round: number; pick: number; team: number };
   /** 7e: went undrafted in this draft (in the free-agent pool; your scouting of him still shows). */
   undrafted?: number;
+  /** 8a: his rating at the end of each season he played ([season, rating]), for the history graph. */
+  history?: [number, number][];
 }
 
 export const clampAttr = (v: number) => Math.min(ATTR_MAX, Math.max(ATTR_MIN, Math.round(v)));
